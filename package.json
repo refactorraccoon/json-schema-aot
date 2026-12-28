@@ -1,0 +1,61 @@
+{
+  "name": "json-schema-aot",
+  "version": "0.2.0",
+  "description": "Build-time JSON Schema validators, Standard Schema objects, and independent declarations",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/refactorraccoon/json-schema-aot.git"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "./dist/rolldown/schema-worker.mjs"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    },
+    "./replace-directory": {
+      "types": "./dist/replace-directory.d.mts",
+      "import": "./dist/replace-directory.mjs"
+    },
+    "./rolldown": {
+      "types": "./dist/rolldown/index.d.mts",
+      "import": "./dist/rolldown/index.mjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "build": "tsc --project tsconfig.build.json",
+    "prepack": "pnpm run build",
+    "test": "pnpm run build && pnpm run typecheck && pnpm run unit && pnpm run integration",
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile .cache/typecheck/source.tsbuildinfo && tsc --noEmit -p test/tsconfig.json --incremental --tsBuildInfoFile .cache/typecheck/test.tsbuildinfo",
+    "integration": "TEST_TIER=integration vitest run",
+    "unit": "TEST_TIER=unit vitest run",
+    "unit:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "json-schema-to-typescript": "^16.0.0",
+    "rolldown": "1.2.6"
+  },
+  "devDependencies": {
+    "@standard-schema/spec": "^1.1.0",
+    "@types/node": "^26.6.11",
+    "@vitest/coverage-v8": "^4.1.12",
+    "tsdown": "^0.22.14",
+    "typescript": "~7.0.2",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
