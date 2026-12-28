@@ -57,7 +57,6 @@ it('regenerates runtime, declarations, and portable assets in dual-format tsdown
     const adapter = jsonSchemaAot({
       entry: path.join(root, 'schemas.ts'),
       outputDirectory: path.join(root, 'generated'),
-      temporaryDirectory: path.join(root, '.build'),
       signal: cancellation.signal,
     });
     bundles = await build({

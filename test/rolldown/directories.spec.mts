@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { assertSafeDirectories } from '../../src/rolldown/directories.mjs';
+import { assertSafeDirectories } from '../../src/directories.mjs';
 
 async function withRoot(check: (root: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(path.join(tmpdir(), 'json-schema-aot-directories-'));

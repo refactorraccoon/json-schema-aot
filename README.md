@@ -30,7 +30,6 @@ await generateArtifacts(
   },
   {
     outputDirectory: new URL('../generated/', import.meta.url),
-    temporaryDirectory: new URL('../.schema-aot/', import.meta.url),
   },
 );
 ```
@@ -73,7 +72,8 @@ export function contactEmail(input: unknown): string | undefined {
 
 | Option | Usage |
 | --- | --- |
-| `outputDirectory`, `temporaryDirectory` | Required paths or file URLs. Use dedicated sibling directories on the same filesystem and one writer per output. |
+| `outputDirectory` | Required path or file URL for a dedicated output directory. Use one writer per output. |
+| `temporaryDirectory` | Optional path or file URL. Omit it to let the generator create a temporary folder under `os.tmpdir()`. An explicit staging directory must be separate from the output and on the same filesystem. |
 | `fileNames` | Override basenames, for example `{ Configuration: 'config' }`. The exported type remains `Configuration`. |
 | `jsonDirectory` | Defaults to `json-schemas`. Use `'.'` to emit JSON next to the validators. |
 | `validateDefaults` | Set to `true` to check authored defaults on schemas reached through `properties` and `items`. Validation never applies defaults. |
@@ -86,8 +86,10 @@ references. Generated types describe structure; use the validator to check
 formats and other constraints.
 
 Generation replaces the entire output directory after staging the new files.
-Keep authored files elsewhere. If installation fails, the default installer
-restores the previous output or retains a recovery backup if restoration fails.
+Keep authored files elsewhere. When system temp is on a different filesystem,
+the default installer restages the completed artifacts beside the output. If
+installation fails, it restores the previous output or retains a recovery
+backup if restoration fails.
 The installer is also available as `replaceDirectory({ prepared, output, backup })`
 from `json-schema-aot/replace-directory`.
 

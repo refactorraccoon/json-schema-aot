@@ -1,17 +1,19 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rolldown } from 'rolldown';
 import type { Plugin } from 'rolldown';
 
+import { assertSafeDirectories, isInsideDirectory } from '../directories.mjs';
 import type { GenerateOptions } from '../index.mjs';
 import { DirectoryRecoveryError } from '../replace-directory.mjs';
+import type { DirectoryPaths } from '../replace-directory.mjs';
+import { createWorkDirectory, publishFromSystemTemp } from '../temporary-directory.mjs';
 
 import { authoringInputs } from './authoring-inputs.mjs';
-import { assertSafeDirectories } from './directories.mjs';
 import { generateInWorker } from './generate.mjs';
-import { artifactManifest, areArtifactsCurrent, digest, isInsideDirectory } from './inputs.mjs';
+import { artifactManifest, areArtifactsCurrent, digest } from './inputs.mjs';
 import { authoringNodeOptions } from './node-options.mjs';
 import { publishArtifacts } from './publish.mjs';
 import { resolutionInputs } from './resolution.mjs';
@@ -45,7 +47,8 @@ export function jsonSchemaAot({
 }: JsonSchemaAotOptions): Plugin {
   const input = filename(entry);
   const outputDirectory = filename(options.outputDirectory);
-  const temporaryDirectory = filename(options.temporaryDirectory);
+  const configuredTemporary =
+    options.temporaryDirectory === undefined ? undefined : filename(options.temporaryDirectory);
   const extraInputs = [...watchFiles.map((file) => filename(file)), ...(tsconfig ? [filename(tsconfig)] : [])];
   let fingerprint: string | undefined;
   let manifest: Map<string, string> | undefined;
@@ -66,17 +69,20 @@ export function jsonSchemaAot({
         const attempt = async (): Promise<{ inputs: ReturnType<typeof authoringInputs>; retry: boolean }> => {
           signal.throwIfAborted();
           const nodeOptions = authoringNodeOptions(process.execArgv, process.env.NODE_OPTIONS);
-          await assertSafeDirectories(outputDirectory, temporaryDirectory, knownInputs);
+          if (configuredTemporary !== undefined)
+            await assertSafeDirectories(outputDirectory, configuredTemporary, knownInputs);
           this.addWatchFile(input);
           for (const file of extraInputs) this.addWatchFile(file);
           const watchInput = (id: string) => this.addWatchFile(id);
           const inputs = authoringInputs(watchInput);
           for (const file of extraInputs) inputs.snapshot(file, await readFile(file));
-          await mkdir(temporaryDirectory, { recursive: true });
-          const work = await mkdtemp(path.join(temporaryDirectory, 'schema-entry-'));
+          const work = await createWorkDirectory(configuredTemporary);
+          const temporaryDirectory = configuredTemporary ?? work;
           let bundle: Awaited<ReturnType<typeof rolldown>> | undefined;
           let isPreserveWork = false;
           try {
+            if (configuredTemporary === undefined)
+              await assertSafeDirectories(outputDirectory, temporaryDirectory, knownInputs);
             const metadata = resolutionInputs(inputs.snapshot, watchInput);
             bundle = await rolldown({
               input,
@@ -149,12 +155,16 @@ export function jsonSchemaAot({
               if (!(await inputs.areCurrent())) return { inputs, retry: true };
               const nextManifest = await artifactManifest(prepared);
               // Only the parent promotes live outputs. Cancellation can safely terminate staging workers.
-              const publication = await publishArtifacts(
-                { prepared, output: outputDirectory, backup: path.join(work, 'previous') },
-                temporaryDirectory,
-                [...knownInputs, ...inputs.paths()],
-                { signal, areInputsCurrent: inputs.areCurrent },
-              );
+              const paths = { prepared, output: outputDirectory, backup: path.join(work, 'previous') };
+              const publish = (candidate: DirectoryPaths) =>
+                publishArtifacts(
+                  candidate,
+                  configuredTemporary ?? path.dirname(candidate.prepared),
+                  [...knownInputs, ...inputs.paths()],
+                  { signal, areInputsCurrent: inputs.areCurrent },
+                );
+              const publication =
+                configuredTemporary === undefined ? await publishFromSystemTemp(paths, publish) : await publish(paths);
               if (publication === 'retry') return { inputs, retry: true };
               manifest = nextManifest;
               fingerprint = next;
@@ -162,8 +172,11 @@ export function jsonSchemaAot({
             }
             return { inputs, retry: false };
           } catch (error) {
-            isPreserveWork = error instanceof DirectoryRecoveryError;
-            if (!isPreserveWork && !signal.aborted && !(await inputs.areCurrent())) return { inputs, retry: true };
+            if (error instanceof DirectoryRecoveryError) {
+              isPreserveWork = isInsideDirectory(work, error.backup);
+            } else if (!signal.aborted && !(await inputs.areCurrent())) {
+              return { inputs, retry: true };
+            }
             throw error;
           } finally {
             await bundle?.close();

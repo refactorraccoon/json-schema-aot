@@ -52,18 +52,3 @@ export async function areArtifactsCurrent(
     throw error;
   }
 }
-
-export function isInsideDirectory(
-  directory: string,
-  file: string,
-  implementation: Pick<typeof path, 'relative' | 'isAbsolute' | 'sep'> = path,
-): boolean {
-  if (!implementation.isAbsolute(file)) return false;
-  const relative = implementation.relative(directory, file);
-  return (
-    relative.length > 0 &&
-    relative !== '..' &&
-    !relative.startsWith(`..${implementation.sep}`) &&
-    !implementation.isAbsolute(relative)
-  );
-}

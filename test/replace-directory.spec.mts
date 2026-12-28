@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { DirectoryRecoveryError, replaceDirectory } from '../src/replace-directory.mjs';
 import type { DirectoryPaths } from '../src/replace-directory.mjs';
+import { publishFromSystemTemp } from '../src/temporary-directory.mjs';
 
 async function withDirectories(check: (directories: DirectoryPaths) => Promise<void>): Promise<void> {
   const root = await mkdtemp(path.join(tmpdir(), 'json-schema-aot-promotion-'));
@@ -84,6 +85,23 @@ describe('directory promotion', () => {
       await expect(replaceDirectory(directories, move)).rejects.toBe(permissionError);
       expect(await readFile(path.join(directories.output, 'value'), 'utf8')).toBe('old');
       expect(await readFile(path.join(directories.prepared, 'value'), 'utf8')).toBe('new');
+    });
+  });
+
+  it('restages artifacts beside the output after a cross-device rename failure', async () => {
+    await withDirectories(async (directories) => {
+      const crossDeviceError = Object.assign(new Error('Cross-device rename'), { code: 'EXDEV' });
+      await publishFromSystemTemp(directories, async (candidate) => {
+        if (candidate === directories) {
+          await replaceDirectory(candidate, () => Promise.reject(crossDeviceError));
+          return;
+        }
+        expect(path.dirname(path.dirname(candidate.prepared))).toBe(await realpath(path.dirname(directories.output)));
+        expect(await readFile(path.join(candidate.output, 'value'), 'utf8')).toBe('old');
+        await replaceDirectory(candidate);
+      });
+      expect(await readFile(path.join(directories.output, 'value'), 'utf8')).toBe('new');
+      expect((await readdir(path.dirname(directories.output))).sort()).toEqual(['output', 'prepared']);
     });
   });
 });

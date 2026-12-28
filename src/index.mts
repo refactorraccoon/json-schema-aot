@@ -2,15 +2,17 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import standaloneCode from 'ajv/dist/standalone/index.js';
 import formats from 'ajv-formats';
 import { compile } from 'json-schema-to-typescript';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'rolldown';
 import { isolatedDeclarationSync } from 'rolldown/experimental';
 
+import { assertSafeDirectories } from './directories.mjs';
 import { DirectoryRecoveryError, replaceDirectory } from './replace-directory.mjs';
 import type { DirectoryPaths } from './replace-directory.mjs';
+import { createWorkDirectory, publishFromSystemTemp } from './temporary-directory.mjs';
 import { validatorDeclarationSource, validatorModuleSource } from './validator-source.mjs';
 
 const require = createRequire(import.meta.url);
@@ -26,7 +28,7 @@ interface JsonObject {
  */
 export interface GenerateOptions {
   outputDirectory: string | URL;
-  temporaryDirectory: string | URL;
+  temporaryDirectory?: string | URL;
   fileNames?: Record<string, string>;
   jsonDirectory?: string;
   validateDefaults?: boolean;
@@ -118,13 +120,13 @@ export async function generateArtifacts(
   if (jsonDirectory !== '.' && !/^[\w-]+$/.test(jsonDirectory))
     throw new Error('JSON directory must be a single relative directory name');
   const output = outputDirectory instanceof URL ? fileURLToPath(outputDirectory) : path.resolve(outputDirectory);
-  const temporary =
-    temporaryDirectory instanceof URL ? fileURLToPath(temporaryDirectory) : path.resolve(temporaryDirectory);
-  await mkdir(temporary, { recursive: true });
-  const work = await mkdtemp(path.join(temporary, 'json-schema-aot-'));
+  const temporary = temporaryDirectory instanceof URL ? fileURLToPath(temporaryDirectory) : temporaryDirectory;
+  const work = await createWorkDirectory(temporary);
   const prepared = path.join(work, 'prepared');
+  const backup = path.join(work, 'previous');
   let isPreserveWork = false;
   try {
+    if (temporary === undefined) await assertSafeDirectories(output, work, []);
     await mkdir(path.join(prepared, jsonDirectory), { recursive: true });
     const ajv = new Ajv2020({
       strict: true,
@@ -200,12 +202,17 @@ export async function generateArtifacts(
     if (declaration.errors.length > 0) throw new Error('Failed to generate schema literal declarations');
     await writeFile(path.join(prepared, 'schema-values.mjs'), schemaValues);
     await writeFile(path.join(prepared, 'schema-values.d.mts'), declaration.code);
-    try {
-      await promote({ prepared, output, backup: path.join(work, 'previous') });
-    } catch (error) {
-      isPreserveWork = error instanceof DirectoryRecoveryError;
-      throw error;
+    const paths = { prepared, output, backup };
+    if (temporary === undefined && promote === replaceDirectory) {
+      await mkdir(path.dirname(output), { recursive: true });
+      await assertSafeDirectories(output, work, []);
+      await publishFromSystemTemp(paths, replaceDirectory);
+    } else {
+      await promote(paths);
     }
+  } catch (error) {
+    isPreserveWork = error instanceof DirectoryRecoveryError && (promote !== replaceDirectory || error.backup === backup);
+    throw error;
   } finally {
     if (!isPreserveWork) await rm(work, { recursive: true, force: true });
   }

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { isInsideDirectory } from '../../src/rolldown/inputs.mjs';
+import { isInsideDirectory } from '../../src/directories.mjs';
 
 describe('Rolldown input utilities', () => {
   it('handles Windows case and mixed separators without admitting sibling directories', () => {

@@ -31,6 +31,15 @@ async function fixture(
 }
 
 describe('portable AOT artifacts', () => {
+  it('generates into a new directory without an explicit temporary directory', async () => {
+    await fixture(async (root) => {
+      const output = path.join(root, 'nested/generated');
+      await generateArtifacts({ Configuration: { type: 'string' } }, { outputDirectory: pathToFileURL(output) });
+      const result = await readFile(path.join(output, 'json-schemas/Configuration.json'), 'utf8');
+      expect(JSON.parse(result).type).toBe('string');
+    });
+  });
+
   it('preserves opaque JSON keys and does not freeze authored inputs', async () => {
     await fixture(async (_root, options) => {
       const schema = JSON.parse('{"type":"object","properties":{"__proto__":{"type":"string"}}}');

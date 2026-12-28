@@ -1,10 +1,9 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
+import { assertSafeDirectories } from '../directories.mjs';
 import { replaceDirectory } from '../replace-directory.mjs';
 import type { DirectoryPaths } from '../replace-directory.mjs';
-
-import { assertSafeDirectories } from './directories.mjs';
 
 /**
  * Filesystem operations used during publication, replaceable for testing.

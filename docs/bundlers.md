@@ -40,7 +40,6 @@ export default defineConfig({
     jsonSchemaAot({
       entry: new URL('./src/schemas.mts', import.meta.url),
       outputDirectory: new URL('./generated/', import.meta.url),
-      temporaryDirectory: new URL('./.schema-aot/', import.meta.url),
     }),
   ],
 });
@@ -69,7 +68,6 @@ import { jsonSchemaAot } from 'json-schema-aot/rolldown';
 const schemas = jsonSchemaAot({
   entry: new URL('./src/schemas.mts', import.meta.url),
   outputDirectory: new URL('./generated/', import.meta.url),
-  temporaryDirectory: new URL('./.schema-aot/', import.meta.url),
 });
 
 export default defineConfig({
