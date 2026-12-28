@@ -1,0 +1,30 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "security:minimumReleaseAgeNpm",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "schedule": ["* * * * 1"],
+  "prConcurrentLimit": 5,
+  "automerge": false,
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["* * 1 * *"]
+  },
+  "packageRules": [
+    {
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchPackageNames": ["!tsdown", "!typescript"],
+      "groupName": "non-major development dependencies"
+    },
+    {
+      "description": "Keep TypeScript within the range supported by the declaration toolchain.",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["typescript"],
+      "rangeStrategy": "in-range-only"
+    }
+  ]
+}
