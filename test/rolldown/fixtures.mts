@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { rolldown, watch } from 'rolldown';
 import type { RolldownWatcherEvent } from 'rolldown';
@@ -12,13 +12,16 @@ export function plugin(root: string, options: Partial<JsonSchemaAotOptions> = {}
   return jsonSchemaAot({
     entry: path.join(root, 'authoring/index.ts'),
     outputDirectory: path.join(root, 'generated'),
-    temporaryDirectory: path.join(root, '.build'),
     ...options,
   });
 }
 
 export function schema(root: string): Promise<string> {
-  return readFile(path.join(root, 'generated/json-schemas/Configuration.json'), 'utf8');
+  return readFile(path.join(root, 'generated/Configuration.json'), 'utf8');
+}
+
+export async function stagingDirectories(parent: string): Promise<string[]> {
+  return (await readdir(parent)).filter((name) => name.startsWith('.json-schema-aot-'));
 }
 
 export async function build(root: string, adapter = plugin(root)) {

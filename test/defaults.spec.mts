@@ -24,18 +24,22 @@ describe('creation default validation', () => {
       type: 'array',
       items: { type: 'object', properties: { count: { type: 'integer', default: 'invalid' } } },
     },
+    {
+      type: 'object',
+      $defs: { Positive: { type: 'integer', minimum: 1 } },
+      properties: { 'a/b~c#%': { $ref: '#/$defs/Positive', default: 0 } },
+    },
   ])('rejects invalid authored defaults without replacing working artifacts: %j', async (schema) => {
     const root = await mkdtemp(path.join(tmpdir(), 'json-schema-aot-defaults-'));
     const outputDirectory = path.join(root, 'generated');
-    const temporaryDirectory = path.join(root, 'temporary');
     try {
       await mkdir(outputDirectory);
       await writeFile(path.join(outputDirectory, 'previous'), 'working output');
       await expect(
-        generateArtifacts({ ExampleSchema: schema }, { outputDirectory, temporaryDirectory, validateDefaults: true }),
+        generateArtifacts({ ExampleSchema: schema }, { outputDirectory, validateDefaults: true }),
       ).rejects.toThrow('Invalid creation default at ExampleSchema');
       expect(await readFile(path.join(outputDirectory, 'previous'), 'utf8')).toBe('working output');
-      expect(await readdir(temporaryDirectory)).toEqual([]);
+      expect(await readdir(root)).toEqual(['generated']);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

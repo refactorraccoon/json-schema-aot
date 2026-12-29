@@ -77,7 +77,7 @@ export default defineConfig({
   inputOptions(options) {
     options.plugins = [options.plugins, schemas];
   },
-  copy: [{ from: 'generated/json-schemas/*.json', to: 'dist/json-schemas' }],
+  copy: [{ from: 'generated/*.json', to: 'dist/json-schemas' }],
 });
 ```
 
@@ -105,11 +105,12 @@ these additional options:
   temporary bundle. If you create a previously missing import, edit an already
   watched file or restart watch. Custom Node resolution conditions from
   `--conditions`, `-C`, and `NODE_OPTIONS` apply to bundling and evaluation.
-- **Output.** Keep authored files outside the output and staging directories,
-  and use one plugin instance per output. The plugin checks overlaps through
-  symlinks, retries when inputs change during generation, and leaves intact
-  artifacts alone on unchanged builds. Failed generation preserves the last
-  generated directory; the host still controls its own `dist/` cleanup.
+- **Output.** The plugin stages files in a private sibling of the output
+  directory. Keep authored files outside the output and use one plugin instance
+  per output. The plugin checks overlaps through symlinks, retries when inputs
+  change during generation, and leaves intact artifacts alone on unchanged
+  builds. Failed generation preserves the last generated directory; the host
+  still controls its own `dist/` cleanup.
 - **Shutdown.** When using `AbortController`, pass `signal: controller.signal`
   and call `controller.abort()` before `await watcher.close()`. This lets the
   active worker stop before the host waits for the build. If directory

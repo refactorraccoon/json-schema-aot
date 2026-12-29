@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 
-import { build, fixture, plugin } from './fixtures.mjs';
+import { build, fixture, plugin, stagingDirectories } from './fixtures.mjs';
 
 const execute = promisify(execFile);
 
@@ -20,9 +20,9 @@ describe('Parent-owned artifact publication', () => {
       );
       const result = await build(root, plugin(root, { outputDirectory: output }));
       expect(result.output[0]?.type === 'chunk' && result.output[0].code).toContain('first');
-      const schema = await readFile(path.join(output, 'json-schemas/Configuration.json'), 'utf8');
+      const schema = await readFile(path.join(output, 'Configuration.json'), 'utf8');
       expect(JSON.parse(schema).enum).toEqual(['first']);
-      expect(await readdir(path.join(root, '.build'))).toEqual([]);
+      expect(await stagingDirectories(path.dirname(output))).toEqual([]);
     });
   });
 
@@ -40,10 +40,11 @@ describe('Parent-owned artifact publication', () => {
         const root = ${JSON.stringify(root)};
         const entry = root + '/authoring/index.ts';
         const output = root + '/generated';
-        const temporary = root + '/.build';
-        const schema = output + '/json-schemas/Configuration.json';
+        const schema = output + '/Configuration.json';
         const source = value => 'export const Configuration = {type: "string", enum: ["' + value + '"]};';
-        const adapter = jsonSchemaAot({entry, outputDirectory: output, temporaryDirectory: temporary});
+        const adapter = jsonSchemaAot({entry, outputDirectory: output});
+        const stagingDirectories = async () =>
+          (await filesystem.readdir(path.dirname(output))).filter(name => name.startsWith('.json-schema-aot-'));
         async function build() {
           const bundle = await rolldown({input: root + '/index.ts', plugins: [adapter]});
           try { await bundle.generate({format: 'esm'}); } finally { await bundle.close(); }
@@ -57,8 +58,8 @@ describe('Parent-owned artifact publication', () => {
         filesystem.realpath = async (file, ...args) => {
           const result = await realpath(file, ...args);
           if (String(file) === output && !changed) {
-            const entries = await filesystem.readdir(temporary);
-            if (entries.some(name => existsSync(path.join(temporary, name, 'prepared/Configuration.mjs')))) {
+            const entries = await stagingDirectories();
+            if (entries.some(name => existsSync(path.join(path.dirname(output), name, 'prepared/Configuration.mjs')))) {
               changed = true;
               await filesystem.writeFile(entry, source('current'));
             }
@@ -67,7 +68,7 @@ describe('Parent-owned artifact publication', () => {
         };
         filesystem.rename = async (from, to) => {
           if (String(to) === output) {
-            published.push(JSON.parse(await filesystem.readFile(path.join(from, 'json-schemas/Configuration.json'), 'utf8')).enum);
+            published.push(JSON.parse(await filesystem.readFile(path.join(from, 'Configuration.json'), 'utf8')).enum);
           }
           return rename(from, to);
         };
@@ -77,7 +78,7 @@ describe('Parent-owned artifact publication', () => {
           assert.equal(changed, true);
           assert.deepEqual(published, [['current']]);
           assert.deepEqual(JSON.parse(await filesystem.readFile(schema, 'utf8')).enum, ['current']);
-          assert.deepEqual(await filesystem.readdir(temporary), []);
+          assert.deepEqual(await stagingDirectories(), []);
         } finally {
           Object.assign(filesystem, {realpath, rename});
           syncBuiltinESMExports();

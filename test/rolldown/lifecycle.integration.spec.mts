@@ -1,10 +1,20 @@
 import { execFile } from 'node:child_process';
-import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 
-import { blockingEntry, build, fileSignal, fixture, plugin, release, schema, startWatch } from './fixtures.mjs';
+import {
+  blockingEntry,
+  build,
+  fileSignal,
+  fixture,
+  plugin,
+  release,
+  schema,
+  stagingDirectories,
+  startWatch,
+} from './fixtures.mjs';
 
 const execute = promisify(execFile);
 
@@ -23,7 +33,7 @@ describe('Rolldown generation lifecycle', () => {
       await rm(runtime);
       await build(root, adapter);
       expect(withoutRegionPaths(await readFile(runtime, 'utf8'))).toBe(withoutRegionPaths(original));
-      const portable = path.join(root, 'generated/json-schemas/Configuration.json');
+      const portable = path.join(root, 'generated/Configuration.json');
       const schemaBefore = await readFile(portable, 'utf8');
       await writeFile(portable, 'corrupted');
       await build(root, adapter);
@@ -41,7 +51,6 @@ describe('Rolldown generation lifecycle', () => {
           plugins: [jsonSchemaAot({
             entry: ${JSON.stringify(path.join(root, 'authoring/index.ts'))},
             outputDirectory: ${JSON.stringify(path.join(root, 'generated'))},
-            temporaryDirectory: ${JSON.stringify(path.join(root, '.build'))},
           })],
         });
         try { await bundle.generate({format: 'esm'}); } finally { await bundle.close(); }
@@ -87,7 +96,7 @@ describe('Rolldown generation lifecycle', () => {
       try {
         await build(root, plugin(root, { signal: cancellation.signal }));
         expect(JSON.parse(await schema(root)).type).toBe('string');
-        expect(await readdir(path.join(root, '.build'))).toEqual([]);
+        expect(await stagingDirectories(root)).toEqual([]);
       } finally {
         clearTimeout(timer);
         cancellation.abort();
@@ -109,7 +118,7 @@ describe('Rolldown generation lifecycle', () => {
       );
       await expect(build(root, adapter)).rejects.toThrow();
       expect(await schema(root)).toBe(before);
-      expect(await readdir(path.join(root, '.build'))).toEqual([]);
+      expect(await stagingDirectories(root)).toEqual([]);
     });
   }, 20_000);
 
@@ -123,7 +132,7 @@ describe('Rolldown generation lifecycle', () => {
       `,
       );
       await expect(build(root)).rejects.toThrow('exited before reporting completion (code 0)');
-      expect(await readdir(path.join(root, '.build'))).toEqual([]);
+      expect(await stagingDirectories(root)).toEqual([]);
     });
   });
 
@@ -180,7 +189,7 @@ describe('Rolldown generation lifecycle', () => {
       const cancellation = new AbortController();
       cancellation.abort();
       await expect(build(root, plugin(root, { signal: cancellation.signal }))).rejects.toThrow();
-      await expect(readdir(path.join(root, '.build'))).rejects.toHaveProperty('code', 'ENOENT');
+      expect(await stagingDirectories(root)).toEqual([]);
     });
   });
 
@@ -210,7 +219,7 @@ describe('Rolldown generation lifecycle', () => {
         await queued;
         expect(await schema(root)).toBe(before);
         expect(await readFile(path.join(root, 'generated/Configuration.mjs'), 'utf8')).toBe(runtime);
-        expect(await readdir(path.join(root, '.build'))).toEqual([]);
+        expect(await stagingDirectories(root)).toEqual([]);
       } finally {
         started.close();
         cancellation.abort();

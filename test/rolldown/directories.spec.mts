@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { assertSafeDirectories } from '../../src/directories.mjs';
+import { assertSafeDirectories, createStagingDirectory } from '../../src/directories.mjs';
 
 async function withRoot(check: (root: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(path.join(tmpdir(), 'json-schema-aot-directories-'));
@@ -17,11 +17,12 @@ async function withRoot(check: (root: string) => Promise<void>): Promise<void> {
 }
 
 describe('generation directory ownership', () => {
-  it('accepts disjoint output and staging trees outside every input, including missing ones', async () => {
+  it('creates staging beside an output whose parent is missing', async () => {
     await withRoot(async (root) => {
-      await assertSafeDirectories(path.join(root, 'missing/generated'), path.join(root, '.build'), [
-        path.join(root, 'authoring/index.ts'),
-      ]);
+      const output = path.join(root, 'missing/generated');
+      const staging = await createStagingDirectory(output);
+      expect(await readdir(path.dirname(output))).toEqual([path.basename(staging)]);
+      await assertSafeDirectories(output, staging, [path.join(root, 'authoring/index.ts')]);
     });
   });
 

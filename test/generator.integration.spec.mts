@@ -17,11 +17,11 @@ const typescriptCompiler = path.join(path.dirname(typescriptPackage), 'bin/tsc')
 async function fixture(
   run: (
     root: string,
-    options: GenerateOptions & { outputDirectory: string; temporaryDirectory: string },
+    options: GenerateOptions & { outputDirectory: string },
   ) => Promise<void>,
 ): Promise<void> {
   const root = await mkdtemp(path.join(tmpdir(), 'json-schema-aot-'));
-  const options = { outputDirectory: path.join(root, 'generated'), temporaryDirectory: path.join(root, 'temporary') };
+  const options = { outputDirectory: path.join(root, 'generated') };
   try {
     await run(root, options);
   } finally {
@@ -30,12 +30,13 @@ async function fixture(
 }
 
 describe('portable AOT artifacts', () => {
-  it('generates into a new directory without an explicit temporary directory', async () => {
+  it('generates into a new nested directory and cleans up staging', async () => {
     await fixture(async (root) => {
       const output = path.join(root, 'nested/generated');
       await generateArtifacts({ Configuration: { type: 'string' } }, { outputDirectory: pathToFileURL(output) });
-      const result = await readFile(path.join(output, 'json-schemas/Configuration.json'), 'utf8');
+      const result = await readFile(path.join(output, 'Configuration.json'), 'utf8');
       expect(JSON.parse(result).type).toBe('string');
+      expect(await readdir(path.dirname(output))).toEqual(['generated']);
     });
   });
 
@@ -43,9 +44,7 @@ describe('portable AOT artifacts', () => {
     await fixture(async (_root, options) => {
       const schema = JSON.parse('{"type":"object","properties":{"__proto__":{"type":"string"}}}');
       await generateArtifacts({ OpaqueSchema: schema }, options);
-      const json = JSON.parse(
-        await readFile(path.join(options.outputDirectory, 'json-schemas/OpaqueSchema.json'), 'utf8'),
-      );
+      const json = JSON.parse(await readFile(path.join(options.outputDirectory, 'OpaqueSchema.json'), 'utf8'));
       expect(Object.hasOwn(json.properties, '__proto__')).toBe(true);
       expect(json).toEqual({ $schema: 'https://json-schema.org/draft/2020-12/schema', ...schema });
       expect(Object.isFrozen(schema.properties)).toBe(false);
@@ -122,7 +121,7 @@ describe('portable AOT artifacts', () => {
         ],
         { cwd: root },
       );
-      expect(await readdir(options.temporaryDirectory)).toEqual([]);
+      expect((await readdir(root)).sort()).toEqual(['consumer.mjs', 'consumer.mts', 'generated']);
     });
   });
 
@@ -138,7 +137,10 @@ describe('portable AOT artifacts', () => {
           Anything: true,
           Nothing: false,
         },
-        { ...options, fileNames: { Configuration: 'data-in' }, jsonDirectory: '.' },
+        { ...options, fileNames: { Configuration: 'data-in' } },
+      );
+      expect(await readdir(options.outputDirectory)).toEqual(
+        expect.arrayContaining(['data-in.mjs', 'data-in.d.mts', 'data-in.json']),
       );
       const { validator } = await import(pathToFileURL(path.join(options.outputDirectory, 'data-in.mjs')).href);
       expect(validator['~standard'].validate({ email: 'invalid' }).issues).toBeDefined();
@@ -151,30 +153,16 @@ describe('portable AOT artifacts', () => {
       expect(nothing.validator['~standard'].validate(1).issues).toBeDefined();
     });
   });
-
-  it('rejects duplicate artifact file names without replacing working artifacts', async () => {
-    // The first schema is bundled before the second name is checked, so this needs the integration tier.
-    await fixture(async (_root, options) => {
-      await generateArtifacts({ Working: { type: 'string' } }, options);
-      const before = await readFile(path.join(options.outputDirectory, 'Working.mjs'), 'utf8');
-      await expect(
-        generateArtifacts(
-          { First: { type: 'string' }, Second: { type: 'string' } },
-          { ...options, fileNames: { First: 'shared', Second: 'shared' } },
-        ),
-      ).rejects.toThrow('Duplicate artifact file name');
-      expect(await readFile(path.join(options.outputDirectory, 'Working.mjs'), 'utf8')).toBe(before);
-      expect(await readdir(options.temporaryDirectory)).toEqual([]);
-    });
-  });
 });
 
 describe('creation default validation', () => {
-  it('accepts valid defaults and does not interpret default values or examples as schemas', async () => {
+  it('accepts defaults behind local references and preserves literal annotations', async () => {
     const schema = {
+      $id: 'https://example.test/template',
       type: 'object',
+      $defs: { Capabilities: { type: 'array', items: { type: 'string' } } },
       properties: {
-        capabilities: { type: 'array', items: { type: 'string' }, default: [] },
+        capabilities: { $ref: '#/$defs/Capabilities', default: [] },
         metadata: {
           type: 'object',
           additionalProperties: true,
@@ -185,9 +173,7 @@ describe('creation default validation', () => {
     };
     await fixture(async (_root, options) => {
       await generateArtifacts({ ExampleSchema: schema }, { ...options, validateDefaults: true });
-      const json = JSON.parse(
-        await readFile(path.join(options.outputDirectory, 'json-schemas/ExampleSchema.json'), 'utf8'),
-      );
+      const json = JSON.parse(await readFile(path.join(options.outputDirectory, 'ExampleSchema.json'), 'utf8'));
       expect(json).toEqual({ $schema: 'https://json-schema.org/draft/2020-12/schema', ...schema });
     });
   });

@@ -70,17 +70,15 @@ export function contactEmail(input: unknown): string | undefined {
 | --- | --- |
 | `Configuration.mjs` | `validator` for Standard Schema and `isValid` for type guards |
 | `Configuration.d.mts` | The `Configuration` data type and declarations for the runtime exports |
-| `json-schemas/Configuration.json` | Portable Draft 2020-12 schema for discovery and tooling |
+| `Configuration.json` | Portable Draft 2020-12 schema for discovery and tooling |
 
 ## Generator options
 
 | Option | Usage |
 | --- | --- |
 | `outputDirectory` | Required path or file URL for a dedicated output directory. Use one writer per output. |
-| `temporaryDirectory` | Optional path or file URL. Omit it to let the generator create a temporary folder under `os.tmpdir()`. An explicit staging directory must be separate from the output and on the same filesystem. |
-| `fileNames` | Override basenames, for example `{ Configuration: 'config' }`. The exported type remains `Configuration`. |
-| `jsonDirectory` | Defaults to `json-schemas`. Use `'.'` to emit JSON next to the validators. |
-| `validateDefaults` | Set to `true` to check authored defaults on schemas reached through `properties` and `items`. Validation never applies defaults. |
+| `fileNames` | Override the shared basename of the three files, for example `{ Configuration: 'config' }`. The exported type remains `Configuration`. |
+| `validateDefaults` | Set to `true` to check authored defaults at build time. |
 
 Use PascalCase schema names and synchronous schemas. Strict keywords, standard
 Ajv formats, boolean schemas, and TypeBox definitions are supported. Generation
@@ -89,11 +87,14 @@ references. Use local fragments such as `#/$defs/Email` for `$ref`. References
 to another exported schema, a file, or a URL are unsupported. Generated types
 describe structure; use the validator to check formats and other constraints.
 
-Generation replaces the entire output directory after staging the new files.
-Keep authored files elsewhere. When system temp is on a different filesystem,
-the default installer restages the completed artifacts beside the output. If
-installation fails, it restores the previous output or retains a recovery
-backup if restoration fails.
+`validateDefaults` checks defaults declared on the root schema and on subschemas
+reached through `properties` and `items`. The check uses the original schema
+context, including constraints from local `$ref`s.
+
+Generation stages new files in a private directory beside the output, then
+replaces the entire output directory. Keep authored files elsewhere. If
+installation fails, it restores the previous output or retains a recovery backup
+if restoration fails.
 
 ## Contributing
 

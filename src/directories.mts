@@ -1,5 +1,15 @@
-import { readlink, realpath } from 'node:fs/promises';
+import { mkdir, mkdtemp, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
+
+/**
+ * Allocate a private sibling so that installation can rename on the same filesystem.
+ */
+export async function createStagingDirectory(output: string): Promise<string> {
+  const parent = path.dirname(output);
+  if (parent === output) throw new Error('Schema output cannot be a filesystem root.');
+  await mkdir(parent, { recursive: true });
+  return mkdtemp(path.join(await realpath(parent), '.json-schema-aot-'));
+}
 
 export function isInsideDirectory(
   directory: string,
@@ -50,11 +60,11 @@ function isWithin(directory: string, file: string): boolean {
   return path.relative(directory, file) === '' || isInsideDirectory(directory, file);
 }
 
-function assertLayout(output: string, temporary: string, authoredInputs: Iterable<string>): void {
-  if (isWithin(output, temporary) || isWithin(temporary, output))
-    throw new Error('Schema output and temporary directories must not overlap.');
+function assertLayout(output: string, staging: string, authoredInputs: Iterable<string>): void {
+  if (isWithin(output, staging) || isWithin(staging, output))
+    throw new Error('Schema output and staging directories must not overlap.');
   for (const input of authoredInputs) {
-    if (isWithin(output, input) || isWithin(temporary, input))
+    if (isWithin(output, input) || isWithin(staging, input))
       throw new Error(`Schema generation directories must not contain authored input: ${input}`);
   }
 }
@@ -66,17 +76,20 @@ function assertLayout(output: string, temporary: string, authoredInputs: Iterabl
  */
 export async function assertSafeDirectories(
   outputDirectory: string,
-  temporaryDirectory: string,
+  stagingDirectory: string,
   authoredInputs: Iterable<string>,
 ): Promise<void> {
   const output = path.resolve(outputDirectory);
-  const temporary = path.resolve(temporaryDirectory);
+  const staging = path.resolve(stagingDirectory);
   const inputs = [...authoredInputs].map((input) => path.resolve(input));
-  assertLayout(output, temporary, inputs);
-  const [canonicalOutput, canonicalTemporary, canonicalInputs] = await Promise.all([
+  assertLayout(output, staging, inputs);
+  const [canonicalOutput, canonicalStaging, outputParent, canonicalInputs] = await Promise.all([
     canonicalPath(output),
-    canonicalPath(temporary),
+    canonicalPath(staging),
+    canonicalPath(path.dirname(output)),
     Promise.all(inputs.map((input) => canonicalPath(input))),
   ]);
-  assertLayout(canonicalOutput, canonicalTemporary, canonicalInputs);
+  assertLayout(canonicalOutput, canonicalStaging, canonicalInputs);
+  if (path.relative(outputParent, path.dirname(canonicalStaging)) !== '')
+    throw new Error('Schema staging directory must be beside the output directory.');
 }

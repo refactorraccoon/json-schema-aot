@@ -38,7 +38,6 @@ describe('Schema compilation snapshots', () => {
             plugins: [jsonSchemaAot({
               entry: ${JSON.stringify(path.join(root, 'authoring/index.ts'))},
               outputDirectory: ${JSON.stringify(path.join(root, 'generated'))},
-              temporaryDirectory: ${JSON.stringify(path.join(root, '.build'))},
             })],
           });
           try { await bundle.generate({format: 'esm'}); } finally { await bundle.close(); }

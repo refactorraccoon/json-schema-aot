@@ -5,11 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { rolldown } from 'rolldown';
 import type { Plugin } from 'rolldown';
 
-import { assertSafeDirectories, isInsideDirectory } from '../directories.mjs';
+import { assertSafeDirectories, createStagingDirectory, isInsideDirectory } from '../directories.mjs';
 import type { GenerateOptions } from '../index.mjs';
 import { DirectoryRecoveryError } from '../replace-directory.mjs';
-import type { DirectoryPaths } from '../replace-directory.mjs';
-import { createWorkDirectory, publishFromSystemTemp } from '../temporary-directory.mjs';
 
 import { authoringInputs } from './authoring-inputs.mjs';
 import { generateInWorker } from './generate.mjs';
@@ -30,7 +28,7 @@ export interface JsonSchemaAotOptions extends GenerateOptions {
 }
 
 function filename(value: string | URL): string {
-  return value instanceof URL ? fileURLToPath(value) : path.resolve(value);
+  return path.resolve(value instanceof URL ? fileURLToPath(value) : value);
 }
 
 /**
@@ -47,8 +45,6 @@ export function jsonSchemaAot({
 }: JsonSchemaAotOptions): Plugin {
   const input = filename(entry);
   const outputDirectory = filename(options.outputDirectory);
-  const configuredTemporary =
-    options.temporaryDirectory === undefined ? undefined : filename(options.temporaryDirectory);
   const extraInputs = [...watchFiles.map((file) => filename(file)), ...(tsconfig ? [filename(tsconfig)] : [])];
   let fingerprint: string | undefined;
   let manifest: Map<string, string> | undefined;
@@ -69,20 +65,16 @@ export function jsonSchemaAot({
         const attempt = async (): Promise<{ inputs: ReturnType<typeof authoringInputs>; retry: boolean }> => {
           signal.throwIfAborted();
           const nodeOptions = authoringNodeOptions(process.execArgv, process.env.NODE_OPTIONS);
-          if (configuredTemporary !== undefined)
-            await assertSafeDirectories(outputDirectory, configuredTemporary, knownInputs);
           this.addWatchFile(input);
           for (const file of extraInputs) this.addWatchFile(file);
           const watchInput = (id: string) => this.addWatchFile(id);
           const inputs = authoringInputs(watchInput);
           for (const file of extraInputs) inputs.snapshot(file, await readFile(file));
-          const work = await createWorkDirectory(configuredTemporary);
-          const temporaryDirectory = configuredTemporary ?? work;
+          const work = await createStagingDirectory(outputDirectory);
           let bundle: Awaited<ReturnType<typeof rolldown>> | undefined;
           let isPreserveWork = false;
           try {
-            if (configuredTemporary === undefined)
-              await assertSafeDirectories(outputDirectory, temporaryDirectory, knownInputs);
+            await assertSafeDirectories(outputDirectory, work, knownInputs);
             const metadata = resolutionInputs(inputs.snapshot, watchInput);
             bundle = await rolldown({
               input,
@@ -137,7 +129,8 @@ export function jsonSchemaAot({
             const metadataFiles = [...metadata.files].sort((left, right) => left.localeCompare(right));
             for (const file of metadataFiles) hash.update(JSON.stringify([file, inputs.contents.get(file)]));
             if (!(await inputs.areCurrent())) return { inputs, retry: true };
-            await assertSafeDirectories(outputDirectory, temporaryDirectory, [...knownInputs, ...inputs.paths()]);
+            const authoredInputs = [...knownInputs, ...inputs.paths()];
+            await assertSafeDirectories(outputDirectory, work, authoredInputs);
             const next = hash.digest('hex');
             if (next !== fingerprint || !(await areArtifactsCurrent(outputDirectory, manifest))) {
               const prepared = path.join(work, 'prepared');
@@ -147,7 +140,6 @@ export function jsonSchemaAot({
                 {
                   ...options,
                   outputDirectory: prepared,
-                  temporaryDirectory: path.join(work, 'temporary'),
                 },
                 signal,
                 nodeOptions.execArgv,
@@ -155,16 +147,11 @@ export function jsonSchemaAot({
               if (!(await inputs.areCurrent())) return { inputs, retry: true };
               const nextManifest = await artifactManifest(prepared);
               // Only the parent promotes live outputs. Cancellation can safely terminate staging workers.
-              const paths = { prepared, output: outputDirectory, backup: path.join(work, 'previous') };
-              const publish = (candidate: DirectoryPaths) =>
-                publishArtifacts(
-                  candidate,
-                  configuredTemporary ?? path.dirname(candidate.prepared),
-                  [...knownInputs, ...inputs.paths()],
-                  { signal, areInputsCurrent: inputs.areCurrent },
-                );
-              const publication =
-                configuredTemporary === undefined ? await publishFromSystemTemp(paths, publish) : await publish(paths);
+              const publication = await publishArtifacts(
+                { prepared, output: outputDirectory, backup: path.join(work, 'previous') },
+                authoredInputs,
+                { signal, areInputsCurrent: inputs.areCurrent },
+              );
               if (publication === 'retry') return { inputs, retry: true };
               manifest = nextManifest;
               fingerprint = next;

@@ -74,7 +74,7 @@ it('regenerates runtime, declarations, and portable assets in dual-format tsdown
       inputOptions(options) {
         options.plugins = [options.plugins, adapter];
       },
-      copy: [{ from: 'generated/json-schemas/*.json', to: 'dist/json-schemas' }],
+      copy: [{ from: 'generated/*.json', to: 'dist/json-schemas' }],
       hooks: {
         'build:done': () => {
           completed++;

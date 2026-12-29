@@ -8,9 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'rolldown';
 
-import { assertSafeDirectories } from './directories.mjs';
+import { assertSafeDirectories, createStagingDirectory } from './directories.mjs';
 import { DirectoryRecoveryError, replaceDirectory } from './replace-directory.mjs';
-import { createWorkDirectory, publishFromSystemTemp } from './temporary-directory.mjs';
 import { validatorDeclarationSource, validatorModuleSource } from './validator-source.mjs';
 
 const require = createRequire(import.meta.url);
@@ -26,9 +25,7 @@ interface JsonObject {
  */
 export interface GenerateOptions {
   outputDirectory: string | URL;
-  temporaryDirectory?: string | URL;
   fileNames?: Record<string, string>;
-  jsonDirectory?: string;
   validateDefaults?: boolean;
 }
 
@@ -70,19 +67,28 @@ function assertLocalReferences(schema: JsonValue | undefined, name: string): voi
 }
 
 /**
- * Check authored defaults without applying them. Walk properties/items only,
- * never interpreting examples or default data as additional schemas.
+ * Check defaults on the root and its properties/items in the registered document.
  */
-function validateCreationDefaults(schema: JsonValue | undefined, location: string, ajv: Ajv2020): void {
+function validateCreationDefaults(
+  schema: JsonValue | undefined,
+  name: string,
+  ajv: Ajv2020,
+  segments: readonly string[] = [],
+): void {
   if (!isObject(schema)) return;
   if (Object.hasOwn(schema, 'default')) {
-    const validator = ajv.compile(schema);
-    if (!validator(structuredClone(schema.default))) throw new Error(`Invalid creation default at ${location}`);
+    const pointer = segments
+      .map((segment) => `/${encodeURIComponent(segment.replaceAll('~', '~0').replaceAll('/', '~1'))}`)
+      .join('');
+    const reference = `${name}#${pointer}`;
+    const validator = ajv.getSchema(reference);
+    if (!validator) throw new Error(`Could not resolve schema for creation default at ${reference}`);
+    if (!validator(structuredClone(schema.default))) throw new Error(`Invalid creation default at ${reference}`);
   }
   const properties = isObject(schema.properties) ? schema.properties : {};
-  for (const [name, property] of Object.entries(properties))
-    validateCreationDefaults(property, `${location}/properties/${name}`, ajv);
-  if (schema.items) validateCreationDefaults(schema.items, `${location}/items`, ajv);
+  for (const [key, property] of Object.entries(properties))
+    validateCreationDefaults(property, name, ajv, [...segments, 'properties', key]);
+  if (schema.items) validateCreationDefaults(schema.items, name, ajv, [...segments, 'items']);
 }
 
 /**
@@ -138,43 +144,37 @@ function portable(value: unknown, ancestors = new Set<object>()): JsonValue {
  */
 export async function generateArtifacts(
   contracts: Record<string, object | boolean>,
-  {
-    outputDirectory,
-    temporaryDirectory,
-    fileNames = {},
-    jsonDirectory = 'json-schemas',
-    validateDefaults = false,
-  }: GenerateOptions,
+  { outputDirectory, fileNames = {}, validateDefaults = false }: GenerateOptions,
 ): Promise<void> {
-  if (jsonDirectory !== '.' && !/^[\w-]+$/.test(jsonDirectory))
-    throw new Error('JSON directory must be a single relative directory name');
-  const output = outputDirectory instanceof URL ? fileURLToPath(outputDirectory) : path.resolve(outputDirectory);
-  const temporary = temporaryDirectory instanceof URL ? fileURLToPath(temporaryDirectory) : temporaryDirectory;
-  const work = await createWorkDirectory(temporary);
+  const output = path.resolve(outputDirectory instanceof URL ? fileURLToPath(outputDirectory) : outputDirectory);
+  const usedFileNames = new Set<string>();
+  const inputs = Object.entries(contracts).map(([name, authored]) => {
+    if (!/^[A-Z][A-Za-z0-9]*$/.test(name) || /\d[a-z]/.test(name))
+      throw new Error(`Schema export names must be PascalCase type names: ${name}`);
+    const fileName = fileNames[name] ?? name;
+    if (!/^[\w-]+$/.test(fileName)) throw new Error(`Invalid artifact file name: ${fileName}`);
+    if (usedFileNames.has(fileName)) throw new Error(`Duplicate artifact file name: ${fileName}`);
+    usedFileNames.add(fileName);
+    return { name, fileName, authored };
+  });
+  const work = await createStagingDirectory(output);
   const prepared = path.join(work, 'prepared');
   const backup = path.join(work, 'previous');
   const standalone = path.join(work, 'standalone.mjs');
   const entry = path.join(work, 'validator.mjs');
   let isPreserveWork = false;
   try {
-    if (temporary === undefined) await assertSafeDirectories(output, work, []);
-    await mkdir(path.join(prepared, jsonDirectory), { recursive: true });
-    const entries = Object.entries(contracts).map(([name, authored]) => {
+    await assertSafeDirectories(output, work, []);
+    await mkdir(prepared);
+    const entries = inputs.map(({ name, fileName, authored }) => {
       const schema = portable(authored);
       if (typeof schema !== 'boolean' && !isObject(schema)) throw new Error(`Expected a JSON Schema: ${name}`);
       if (typeof schema !== 'boolean' && schema.$async) throw new Error('Async schemas are unsupported');
       assertLocalReferences(schema, name);
-      return [name, schema] as const;
+      return { name, fileName, schema };
     });
     await writeFile(entry, validatorModuleSource);
-    const usedFiles = new Set();
-    for (const [name, schema] of entries) {
-      const fileName = fileNames[name] ?? name;
-      if (!/^[A-Z][A-Za-z0-9]*$/.test(name) || /\d[a-z]/.test(name))
-        throw new Error(`Schema export names must be PascalCase type names: ${name}`);
-      if (!/^[\w-]+$/.test(fileName)) throw new Error(`Invalid artifact file name: ${fileName}`);
-      if (usedFiles.has(fileName)) throw new Error(`Duplicate artifact file name: ${fileName}`);
-      usedFiles.add(fileName);
+    for (const { name, fileName, schema } of entries) {
       // Register only the current document so no reference can resolve to another export.
       const ajv = new Ajv2020({
         strict: true,
@@ -215,18 +215,12 @@ export async function generateArtifacts(
       });
       await writeFile(path.join(prepared, `${fileName}.d.mts`), validatorDeclarationSource(declarations, name));
       await writeFile(
-        path.join(prepared, jsonDirectory, `${fileName}.json`),
+        path.join(prepared, `${fileName}.json`),
         `${JSON.stringify(typeof schema === 'boolean' ? schema : { $schema: 'https://json-schema.org/draft/2020-12/schema', ...schema }, undefined, 2)}\n`,
       );
     }
-    const paths = { prepared, output, backup };
-    if (temporary === undefined) {
-      await mkdir(path.dirname(output), { recursive: true });
-      await assertSafeDirectories(output, work, []);
-      await publishFromSystemTemp(paths, replaceDirectory);
-    } else {
-      await replaceDirectory(paths);
-    }
+    await assertSafeDirectories(output, work, []);
+    await replaceDirectory({ prepared, output, backup });
   } catch (error) {
     isPreserveWork = error instanceof DirectoryRecoveryError && error.backup === backup;
     throw error;

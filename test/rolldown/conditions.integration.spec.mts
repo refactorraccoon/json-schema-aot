@@ -40,12 +40,11 @@ describe('Authoring Node conditions', () => {
         const adapter = jsonSchemaAot({
           entry: root + '/authoring/index.ts',
           outputDirectory: root + '/generated',
-          temporaryDirectory: root + '/.build',
         });
         async function build() {
           const bundle = await rolldown({input: root + '/index.ts', plugins: [adapter]});
           try { await bundle.generate({format: 'esm'}); } finally { await bundle.close(); }
-          return JSON.parse(await readFile(root + '/generated/json-schemas/Configuration.json', 'utf8')).const;
+          return JSON.parse(await readFile(root + '/generated/Configuration.json', 'utf8')).const;
         }
         assert.equal(await build(), 'default');
         process.env.NODE_OPTIONS = '--conditions=aot-test';
@@ -120,11 +119,10 @@ describe('Authoring Node conditions', () => {
           plugins: [jsonSchemaAot({
             entry: ${JSON.stringify(entry)},
             outputDirectory: output,
-            temporaryDirectory: ${JSON.stringify(path.join(root, '.build'))},
           })],
         });
         try { await bundle.generate({format: 'esm'}); } finally { await bundle.close(); }
-        const generated = JSON.parse(await readFile(output + '/json-schemas/Configuration.json', 'utf8'));
+        const generated = JSON.parse(await readFile(output + '/Configuration.json', 'utf8'));
         assert.deepEqual(generated.properties, Configuration.properties);
       `;
       await execute(process.execPath, [...arguments_, '--input-type=module', '--eval', code], {
@@ -132,7 +130,7 @@ describe('Authoring Node conditions', () => {
         env: { ...process.env, NODE_OPTIONS: environment },
       });
       const generated = JSON.parse(
-        await readFile(path.join(root, 'generated/json-schemas/Configuration.json'), 'utf8'),
+        await readFile(path.join(root, 'generated/Configuration.json'), 'utf8'),
       );
       expect(generated.properties).toEqual({
         static: { const: name === 'default conditions' ? 'default' : 'custom' },

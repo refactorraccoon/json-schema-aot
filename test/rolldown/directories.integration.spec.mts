@@ -3,7 +3,7 @@ import path from 'node:path';
 import { rolldown } from 'rolldown';
 import { describe, expect, it } from 'vitest';
 
-import { blockingEntry, build, fileSignal, fixture, plugin, release } from './fixtures.mjs';
+import { blockingEntry, build, fileSignal, fixture, plugin, release, stagingDirectories } from './fixtures.mjs';
 
 describe('Schema generation directory ownership', () => {
   it('rejects an output containing the schema entry without changing authored files', async () => {
@@ -64,17 +64,11 @@ describe('Schema generation directory ownership', () => {
         export const Configuration = definition;
       `,
       );
-      // Check both trees using the same layout; neither rejection may remove aliases.
-      for (const options of [
-        { outputDirectory: unsafe },
-        { outputDirectory: path.join(root, 'safe-output'), temporaryDirectory: unsafe },
-      ]) {
-        await expect(build(root, plugin(root, options))).rejects.toThrow('authored input');
-        expect(await readlink(link)).toBe(destination);
-        expect(await readFile(path.join(target, 'helper.ts'), 'utf8')).toBe(source);
-        expect(await readFile(path.join(unsafe, 'keep.txt'), 'utf8')).toBe('untouched');
-        expect(await readdir(unsafe)).toHaveLength(2);
-      }
+      await expect(build(root, plugin(root, { outputDirectory: unsafe }))).rejects.toThrow('authored input');
+      expect(await readlink(link)).toBe(destination);
+      expect(await readFile(path.join(target, 'helper.ts'), 'utf8')).toBe(source);
+      expect(await readFile(path.join(unsafe, 'keep.txt'), 'utf8')).toBe('untouched');
+      expect(await readdir(unsafe)).toHaveLength(2);
     });
   });
 
@@ -128,7 +122,7 @@ describe('Schema generation directory ownership', () => {
       expect(await readFile(entry, 'utf8')).toBe(before);
       expect(await readFile(shared, 'utf8')).toBe(before);
       expect(await readdir(directory)).toEqual(['index.ts']);
-      await expect(readdir(path.join(root, '.build'))).rejects.toHaveProperty('code', 'ENOENT');
+      expect(await stagingDirectories(root)).toEqual([]);
     });
   });
 

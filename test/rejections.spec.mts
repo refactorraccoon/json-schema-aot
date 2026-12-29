@@ -17,17 +17,13 @@ async function expectRejected(
 ): Promise<void> {
   const root = await mkdtemp(path.join(tmpdir(), 'json-schema-aot-rejections-'));
   const outputDirectory = path.join(root, 'generated');
-  const temporaryDirectory = path.join(root, 'temporary');
   try {
     await mkdir(outputDirectory);
     await writeFile(path.join(outputDirectory, 'previous'), 'working output');
-    await expect(generateArtifacts(schemas, { outputDirectory, temporaryDirectory, ...options })).rejects.toThrow(
-      message,
-    );
+    await expect(generateArtifacts(schemas, { outputDirectory, ...options })).rejects.toThrow(message);
     expect(await readdir(outputDirectory)).toEqual(['previous']);
     expect(await readFile(path.join(outputDirectory, 'previous'), 'utf8')).toBe('working output');
-    // Option validation may fail before the staging directory exists.
-    expect(await readdir(temporaryDirectory).catch(() => [])).toEqual([]);
+    expect(await readdir(root)).toEqual(['generated']);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -72,7 +68,11 @@ describe('artifact naming', () => {
     );
   });
 
-  it.each(['nested/schemas', '..', ''])('rejects the JSON directory %j', async (jsonDirectory) => {
-    await expectRejected({ Configuration: { type: 'string' } }, { jsonDirectory }, 'JSON directory');
+  it('rejects duplicate artifact names before processing schemas', async () => {
+    await expectRejected(
+      { First: { type: 'string', default: undefined }, Second: { type: 'string' } },
+      { fileNames: { First: 'Second' } },
+      'Duplicate artifact file name: Second',
+    );
   });
 });
