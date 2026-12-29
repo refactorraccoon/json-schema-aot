@@ -69,10 +69,7 @@ describe('portable AOT artifacts', () => {
         },
         options,
       );
-      const { validator, fields } = await import(
-        pathToFileURL(path.join(options.outputDirectory, 'Configuration.mjs')).href
-      );
-      expect(fields).toEqual(['a/b~c', 'count']);
+      const { validator } = await import(pathToFileURL(path.join(options.outputDirectory, 'Configuration.mjs')).href);
       const input = { 'a/b~c': 'ok' };
       expect(validator['~standard'].validate(input).value).toBe(input);
       expect(input).toEqual({ 'a/b~c': 'ok' });
@@ -182,7 +179,7 @@ describe('creation default validation', () => {
           type: 'object',
           additionalProperties: true,
           default: { type: 'integer', default: 'This is data, not an authored default policy' },
-          examples: [{ type: 'integer', default: 'Not interpreted either' }],
+          examples: [{ type: 'integer', default: 'Not interpreted either', $ref: './example.json' }],
         },
       },
     };

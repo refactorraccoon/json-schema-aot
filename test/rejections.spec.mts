@@ -40,10 +40,23 @@ describe('unsupported schemas', () => {
     { type: 'string', custom: () => true },
     { $async: true, type: 'string' },
     { type: 'string', unknownKeyword: true },
-    { $ref: 'https://example.com/unresolved' },
+    { $ref: '#/$defs/Missing' },
   ])('rejects %j without replacing working artifacts', async (schema) => {
     await expectRejected({ Broken: schema }, {});
   });
+});
+
+describe('schema references', () => {
+  it.each(['Other', './other.json', 'https://example.com/other.json'])(
+    'rejects a nested $ref to %s without replacing working artifacts',
+    async (ref) => {
+      await expectRejected(
+        { Configuration: { $defs: { Nested: { $ref: ref } } }, Other: { type: 'string' } },
+        {},
+        'Use a fragment within the same schema',
+      );
+    },
+  );
 });
 
 describe('artifact naming', () => {

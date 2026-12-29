@@ -2,10 +2,8 @@
  * Render the runtime adapter around AJV's standalone validator.
  * Keep source templates separate from artifact staging and publication.
  */
-export function validatorModuleSource(fields: readonly string[]): string {
-  return `import { validateSchema } from './standalone.mjs';
+export const validatorModuleSource: string = `import { validateSchema } from './standalone.mjs';
 
-export const fields = ${JSON.stringify(fields)};
 export function isValid(value) {
   return validateSchema(value);
 }
@@ -30,14 +28,12 @@ export const validator = {
   },
 };
 `;
-}
 
 /**
  * Render the validator declarations alongside the independently generated data types.
  */
 export function validatorDeclarationSource(declarations: string, name: string): string {
   return `${declarations}
-export declare const fields: readonly string[];
 export declare const validator: {
   readonly '~standard': {
     readonly version: 1;

@@ -37,6 +37,39 @@ function isObject(value: unknown): value is JsonObject {
 }
 
 /**
+ * Check schema keywords without interpreting defaults, examples, or other literal data as schemas.
+ */
+function assertLocalReferences(schema: JsonValue | undefined, name: string): void {
+  if (!isObject(schema)) return;
+  const ref = schema.$ref;
+  if (typeof ref === 'string' && ref !== '' && !ref.startsWith('#'))
+    throw new Error(`Unsupported $ref in ${name}: ${JSON.stringify(ref)}. Use a fragment within the same schema.`);
+
+  for (const keyword of ['$defs', 'definitions', 'properties', 'patternProperties', 'dependentSchemas', 'dependencies']) {
+    const schemas = schema[keyword];
+    if (isObject(schemas)) for (const child of Object.values(schemas)) assertLocalReferences(child, name);
+  }
+  for (const keyword of ['prefixItems', 'allOf', 'anyOf', 'oneOf']) {
+    const schemas = schema[keyword];
+    if (Array.isArray(schemas)) for (const child of schemas) assertLocalReferences(child, name);
+  }
+  for (const keyword of [
+    'items',
+    'additionalProperties',
+    'unevaluatedItems',
+    'unevaluatedProperties',
+    'contains',
+    'contentSchema',
+    'propertyNames',
+    'not',
+    'if',
+    'then',
+    'else',
+  ])
+    assertLocalReferences(schema[keyword], name);
+}
+
+/**
  * Check authored defaults without applying them. Walk properties/items only,
  * never interpreting examples or default data as additional schemas.
  */
@@ -126,22 +159,14 @@ export async function generateArtifacts(
   try {
     if (temporary === undefined) await assertSafeDirectories(output, work, []);
     await mkdir(path.join(prepared, jsonDirectory), { recursive: true });
-    const ajv = new Ajv2020({
-      strict: true,
-      allErrors: true,
-      coerceTypes: false,
-      useDefaults: false,
-      removeAdditional: false,
-      code: { source: true, esm: true },
-    });
-    formats.default(ajv);
     const entries = Object.entries(contracts).map(([name, authored]) => {
       const schema = portable(authored);
       if (typeof schema !== 'boolean' && !isObject(schema)) throw new Error(`Expected a JSON Schema: ${name}`);
       if (typeof schema !== 'boolean' && schema.$async) throw new Error('Async schemas are unsupported');
-      ajv.addSchema(schema, name);
+      assertLocalReferences(schema, name);
       return [name, schema] as const;
     });
+    await writeFile(entry, validatorModuleSource);
     const usedFiles = new Set();
     for (const [name, schema] of entries) {
       const fileName = fileNames[name] ?? name;
@@ -150,10 +175,19 @@ export async function generateArtifacts(
       if (!/^[\w-]+$/.test(fileName)) throw new Error(`Invalid artifact file name: ${fileName}`);
       if (usedFiles.has(fileName)) throw new Error(`Duplicate artifact file name: ${fileName}`);
       usedFiles.add(fileName);
+      // Register only the current document so no reference can resolve to another export.
+      const ajv = new Ajv2020({
+        strict: true,
+        allErrors: true,
+        coerceTypes: false,
+        useDefaults: false,
+        removeAdditional: false,
+        code: { source: true, esm: true },
+      });
+      formats.default(ajv);
+      ajv.addSchema(schema, name);
       if (validateDefaults) validateCreationDefaults(schema, name, ajv);
-      const fields = Object.keys(typeof schema !== 'boolean' && isObject(schema.properties) ? schema.properties : {});
       await writeFile(standalone, standaloneCode.default(ajv, { validateSchema: name }));
-      await writeFile(entry, validatorModuleSource(fields));
       await build({
         input: entry,
         plugins: [
@@ -173,6 +207,7 @@ export async function generateArtifacts(
       });
       const declarations = await compile({ ...declarationSchema(schema), title: name }, name, {
         bannerComment: '// Generated from authored schemas. Do not edit.',
+        $refOptions: { resolve: { external: false } },
         unknownAny: true,
         // Open records must not acquire declaration-only arbitrary property limits.
         additionalProperties: true,

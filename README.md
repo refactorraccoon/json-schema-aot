@@ -68,7 +68,7 @@ export function contactEmail(input: unknown): string | undefined {
 
 | File | What it exports or contains |
 | --- | --- |
-| `Configuration.mjs` | `validator` for Standard Schema, `isValid` for type guards, and `fields` for declared root properties |
+| `Configuration.mjs` | `validator` for Standard Schema and `isValid` for type guards |
 | `Configuration.d.mts` | The `Configuration` data type and declarations for the runtime exports |
 | `json-schemas/Configuration.json` | Portable Draft 2020-12 schema for discovery and tooling |
 
@@ -85,8 +85,9 @@ export function contactEmail(input: unknown): string | undefined {
 Use PascalCase schema names and synchronous schemas. Strict keywords, standard
 Ajv formats, boolean schemas, and TypeBox definitions are supported. Generation
 skips symbol metadata and rejects non-JSON values under string keys or unresolved
-references. Generated types describe structure; use the validator to check
-formats and other constraints.
+references. Use local fragments such as `#/$defs/Email` for `$ref`. References
+to another exported schema, a file, or a URL are unsupported. Generated types
+describe structure; use the validator to check formats and other constraints.
 
 Generation replaces the entire output directory after staging the new files.
 Keep authored files elsewhere. When system temp is on a different filesystem,
