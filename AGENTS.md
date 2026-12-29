@@ -9,7 +9,7 @@
 
 ## Generator and plugin contracts
 
-- `src/index.mts` serves direct callers and the schema worker. The generator uses Rolldown to bundle Ajv helpers. Generated validators must run without installed dependencies or runtime code generation; see `test/generator.integration.spec.mts`.
+- `src/artifacts.mts` writes staged artifacts for direct callers and the schema worker. The generator uses Rolldown to bundle Ajv helpers. Generated validators must run without installed dependencies or runtime code generation; see `test/generator.integration.spec.mts`.
 - Stage beside the output, keep generation serialized, and confine the worker to staging. The parent in `src/rolldown/publish.mts` rechecks directory ownership, input freshness, and cancellation before installation. A failed rollback must retain the backup.
 - Edit `src/` and use emitted `.mjs` specifiers in `.mts` imports. `pnpm pack` rebuilds `dist/`; keep `dist/rolldown/schema-worker.mjs` in the tarball and the manifest's `sideEffects` list.
 - Use `inputOptions` for tsdown's separate CJS declaration build. For a programmatic watcher, abort generation before awaiting watcher shutdown. See [the bundler guide](docs/bundlers.md) for the build and watch contract.

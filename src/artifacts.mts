@@ -1,0 +1,217 @@
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import standaloneCode from 'ajv/dist/standalone/index.js';
+import formats from 'ajv-formats';
+import { compile } from 'json-schema-to-typescript';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { build } from 'rolldown';
+
+import { validatorDeclarationSource, validatorModuleSource } from './validator-source.mjs';
+
+const require = createRequire(import.meta.url);
+
+type JsonValue = null | string | number | boolean | JsonValue[] | JsonObject;
+
+interface JsonObject {
+  [key: string]: JsonValue;
+}
+
+interface ArtifactInput {
+  name: string;
+  fileName: string;
+  authored: unknown;
+}
+
+function isObject(value: unknown): value is JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Check schema keywords without interpreting defaults, examples, or other literal data as schemas.
+ */
+function assertLocalReferences(schema: JsonValue | undefined, name: string): void {
+  if (!isObject(schema)) return;
+  const ref = schema.$ref;
+  if (typeof ref === 'string' && ref !== '' && !ref.startsWith('#'))
+    throw new Error(`Unsupported $ref in ${name}: ${JSON.stringify(ref)}. Use a fragment within the same schema.`);
+
+  for (const keyword of ['$defs', 'definitions', 'properties', 'patternProperties', 'dependentSchemas', 'dependencies']) {
+    const schemas = schema[keyword];
+    if (isObject(schemas)) for (const child of Object.values(schemas)) assertLocalReferences(child, name);
+  }
+  for (const keyword of ['prefixItems', 'allOf', 'anyOf', 'oneOf']) {
+    const schemas = schema[keyword];
+    if (Array.isArray(schemas)) for (const child of schemas) assertLocalReferences(child, name);
+  }
+  for (const keyword of [
+    'items',
+    'additionalProperties',
+    'unevaluatedItems',
+    'unevaluatedProperties',
+    'contains',
+    'contentSchema',
+    'propertyNames',
+    'not',
+    'if',
+    'then',
+    'else',
+  ])
+    assertLocalReferences(schema[keyword], name);
+}
+
+/**
+ * Check defaults on the root and its properties/items in the registered document.
+ */
+function validateCreationDefaults(
+  schema: JsonValue | undefined,
+  name: string,
+  ajv: Ajv2020,
+  segments: readonly string[] = [],
+): void {
+  if (!isObject(schema)) return;
+  if (Object.hasOwn(schema, 'default')) {
+    const pointer = segments
+      .map((segment) => `/${encodeURIComponent(segment.replaceAll('~', '~0').replaceAll('/', '~1'))}`)
+      .join('');
+    const reference = `${name}#${pointer}`;
+    const validator = ajv.getSchema(reference);
+    if (!validator) throw new Error(`Could not resolve schema for creation default at ${reference}`);
+    if (!validator(structuredClone(schema.default))) throw new Error(`Invalid creation default at ${reference}`);
+  }
+  const properties = isObject(schema.properties) ? schema.properties : {};
+  for (const [key, property] of Object.entries(properties))
+    validateCreationDefaults(property, name, ajv, [...segments, 'properties', key]);
+  if (schema.items) validateCreationDefaults(schema.items, name, ajv, [...segments, 'items']);
+}
+
+/**
+ * The declaration generator treats annotation-only schemas as objects. Preserve
+ * opaque values as unknown without adding generator keywords to portable schemas.
+ */
+function declarationSchema(schema: JsonValue): JsonObject {
+  if (typeof schema === 'boolean') return { tsType: schema ? 'unknown' : 'never' };
+  if (!isObject(schema)) throw new Error('Expected an object or boolean schema');
+  const result = structuredClone(schema);
+  if (Object.keys(result).every((key) => ['description', 'examples', 'default'].includes(key)))
+    result.tsType = 'unknown';
+  if (isObject(result.properties))
+    result.properties = Object.fromEntries(
+      Object.entries(result.properties).map(([name, property]) => [name, declarationSchema(property)]),
+    );
+  if (result.items) result.items = declarationSchema(result.items);
+  return result;
+}
+
+/**
+ * Copy JSON values without silently converting unsupported values. TypeBox's
+ * symbol-keyed authoring metadata is excluded; string-keyed values must be portable.
+ */
+function portable(value: unknown, ancestors = new Set<object>()): JsonValue {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value !== 'object' || ancestors.has(value))
+    throw new Error('Schema contains a nonportable value or cycle');
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype !== null && prototype !== Object.prototype && !Array.isArray(value))
+    throw new Error('Schema contains a nonportable object');
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      if (Object.keys(value).length !== value.length) throw new Error('Schema contains a nonportable array');
+      return Array.from(value, (item) => portable(item, ancestors));
+    }
+    return Object.fromEntries(
+      Object.entries(Object.getOwnPropertyDescriptors(value)).map(([key, descriptor]) => {
+        if (!descriptor.enumerable || !Object.hasOwn(descriptor, 'value'))
+          throw new Error('Schema contains a nonportable property');
+        return [key, portable(descriptor.value, ancestors)];
+      }),
+    );
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+export function planArtifacts(
+  contracts: Record<string, unknown>,
+  fileNames: Record<string, string> = {},
+): ArtifactInput[] {
+  const usedFileNames = new Set<string>();
+  return Object.entries(contracts).map(([name, authored]) => {
+    if (!/^[A-Z][A-Za-z0-9]*$/.test(name) || /\d[a-z]/.test(name))
+      throw new Error(`Schema export names must be PascalCase type names: ${name}`);
+    const fileName = fileNames[name] ?? name;
+    if (!/^[\w-]+$/.test(fileName)) throw new Error(`Invalid artifact file name: ${fileName}`);
+    if (usedFileNames.has(fileName)) throw new Error(`Duplicate artifact file name: ${fileName}`);
+    usedFileNames.add(fileName);
+    return { name, fileName, authored };
+  });
+}
+
+/**
+ * Write artifacts to a new directory inside the caller's private staging directory.
+ */
+export async function writeArtifacts(
+  inputs: readonly ArtifactInput[],
+  prepared: string,
+  validateDefaults = false,
+): Promise<void> {
+  const work = path.dirname(prepared);
+  const standalone = path.join(work, 'standalone.mjs');
+  const entry = path.join(work, 'validator.mjs');
+  await mkdir(prepared);
+  const entries = inputs.map(({ name, fileName, authored }) => {
+    const schema = portable(authored);
+    if (typeof schema !== 'boolean' && !isObject(schema)) throw new Error(`Expected a JSON Schema: ${name}`);
+    if (typeof schema !== 'boolean' && schema.$async) throw new Error('Async schemas are unsupported');
+    assertLocalReferences(schema, name);
+    return { name, fileName, schema };
+  });
+  await writeFile(entry, validatorModuleSource);
+  for (const { name, fileName, schema } of entries) {
+    // Register only the current document so no reference can resolve to another export.
+    const ajv = new Ajv2020({
+      strict: true,
+      allErrors: true,
+      coerceTypes: false,
+      useDefaults: false,
+      removeAdditional: false,
+      code: { source: true, esm: true },
+    });
+    formats.default(ajv);
+    ajv.addSchema(schema, name);
+    if (validateDefaults) validateCreationDefaults(schema, name, ajv);
+    await writeFile(standalone, standaloneCode.default(ajv, { validateSchema: name }));
+    await build({
+      input: entry,
+      plugins: [
+        {
+          name: 'resolve-generator-helpers',
+          resolveId(id) {
+            if (/^ajv(?:-formats)?\//.test(id)) return require.resolve(id);
+            return;
+          },
+        },
+      ],
+      onwarn(warning, defaultHandler) {
+        if (warning.code === 'UNRESOLVED_IMPORT') throw new Error(warning.message);
+        defaultHandler(warning);
+      },
+      output: { file: path.join(prepared, `${fileName}.mjs`), format: 'esm' },
+    });
+    const declarations = await compile({ ...declarationSchema(schema), title: name }, name, {
+      bannerComment: '// Generated from authored schemas. Do not edit.',
+      $refOptions: { resolve: { external: false } },
+      unknownAny: true,
+      // Open records must not acquire declaration-only arbitrary property limits.
+      additionalProperties: true,
+      enableConstEnums: false,
+    });
+    await writeFile(path.join(prepared, `${fileName}.d.mts`), validatorDeclarationSource(declarations, name));
+    await writeFile(
+      path.join(prepared, `${fileName}.json`),
+      `${JSON.stringify(typeof schema === 'boolean' ? schema : { $schema: 'https://json-schema.org/draft/2020-12/schema', ...schema }, undefined, 2)}\n`,
+    );
+  }
+}

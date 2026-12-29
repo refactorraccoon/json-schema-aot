@@ -1,3 +1,11 @@
+import type { GenerateOptions } from '../index.mjs';
+
+export interface GenerationJob extends Pick<GenerateOptions, 'fileNames' | 'validateDefaults'> {
+  entry: string;
+  exportName?: string;
+  prepared: string;
+}
+
 export type GenerationResult =
   | { type: 'json-schema-aot:complete'; success: true }
   | { type: 'json-schema-aot:complete'; success: false; error: Error };

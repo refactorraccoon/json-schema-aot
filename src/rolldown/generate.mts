@@ -1,26 +1,18 @@
 import { Worker } from 'node:worker_threads';
 
-import type { GenerateOptions } from '../index.mjs';
-
 import { isGenerationResult } from './worker-protocol.mjs';
-import type { GenerationResult } from './worker-protocol.mjs';
+import type { GenerationJob, GenerationResult } from './worker-protocol.mjs';
 
 /**
  * Evaluate one staged generation job in a fresh worker, waiting for thread exit
  * after completion or cancellation before the parent may publish or clean up.
  */
-export function generateInWorker(
-  entry: string,
-  exportName: string | undefined,
-  options: GenerateOptions,
-  signal: AbortSignal,
-  execArgv: string[],
-): Promise<void> {
+export function generateInWorker(job: GenerationJob, signal: AbortSignal, execArgv: string[]): Promise<void> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     // A new worker releases the entire authoring module cache after every generation.
     const worker = new Worker(new URL('schema-worker.mjs', import.meta.url), {
-      workerData: { entry, exportName, options },
+      workerData: job,
       execArgv,
     });
     const cancel = () => {

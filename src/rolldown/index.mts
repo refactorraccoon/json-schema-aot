@@ -37,14 +37,16 @@ function filename(value: string | URL): string {
  */
 export function jsonSchemaAot({
   entry,
+  outputDirectory: output,
   exportName,
   tsconfig,
   watchFiles = [],
   signal: externalSignal,
-  ...options
+  fileNames,
+  validateDefaults,
 }: JsonSchemaAotOptions): Plugin {
   const input = filename(entry);
-  const outputDirectory = filename(options.outputDirectory);
+  const outputDirectory = filename(output);
   const extraInputs = [...watchFiles.map((file) => filename(file)), ...(tsconfig ? [filename(tsconfig)] : [])];
   let fingerprint: string | undefined;
   let manifest: Map<string, string> | undefined;
@@ -116,8 +118,9 @@ export function jsonSchemaAot({
                 },
               ],
             });
+            const schemaBundle = path.join(work, 'schemas.mjs');
             const result = await bundle.write({
-              file: path.join(work, 'schemas.mjs'),
+              file: schemaBundle,
               format: 'esm',
               codeSplitting: false,
             });
@@ -135,12 +138,7 @@ export function jsonSchemaAot({
             if (next !== fingerprint || !(await areArtifactsCurrent(outputDirectory, manifest))) {
               const prepared = path.join(work, 'prepared');
               await generateInWorker(
-                path.join(work, 'schemas.mjs'),
-                exportName,
-                {
-                  ...options,
-                  outputDirectory: prepared,
-                },
+                { entry: schemaBundle, exportName, prepared, fileNames, validateDefaults },
                 signal,
                 nodeOptions.execArgv,
               );
