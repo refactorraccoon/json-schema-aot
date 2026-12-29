@@ -21,7 +21,7 @@ import { resolutionInputs } from './resolution.mjs';
 /**
  * Schema authoring inputs and generation policies for the Rolldown adapter.
  */
-export interface JsonSchemaAotOptions extends Omit<GenerateOptions, 'promote'> {
+export interface JsonSchemaAotOptions extends GenerateOptions {
   entry: string | URL;
   exportName?: string;
   tsconfig?: string;

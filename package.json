@@ -19,10 +19,6 @@
       "types": "./dist/index.d.mts",
       "import": "./dist/index.mjs"
     },
-    "./replace-directory": {
-      "types": "./dist/replace-directory.d.mts",
-      "import": "./dist/replace-directory.mjs"
-    },
     "./rolldown": {
       "types": "./dist/rolldown/index.d.mts",
       "import": "./dist/rolldown/index.mjs"

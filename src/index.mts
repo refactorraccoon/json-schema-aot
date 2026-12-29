@@ -11,7 +11,6 @@ import { isolatedDeclarationSync } from 'rolldown/experimental';
 
 import { assertSafeDirectories } from './directories.mjs';
 import { DirectoryRecoveryError, replaceDirectory } from './replace-directory.mjs';
-import type { DirectoryPaths } from './replace-directory.mjs';
 import { createWorkDirectory, publishFromSystemTemp } from './temporary-directory.mjs';
 import { validatorDeclarationSource, validatorModuleSource } from './validator-source.mjs';
 
@@ -32,7 +31,6 @@ export interface GenerateOptions {
   fileNames?: Record<string, string>;
   jsonDirectory?: string;
   validateDefaults?: boolean;
-  promote?: (paths: DirectoryPaths) => Promise<void>;
 }
 
 function isObject(value: unknown): value is JsonObject {
@@ -114,7 +112,6 @@ export async function generateArtifacts(
     fileNames = {},
     jsonDirectory = 'json-schemas',
     validateDefaults = false,
-    promote = replaceDirectory,
   }: GenerateOptions,
 ): Promise<void> {
   if (jsonDirectory !== '.' && !/^[\w-]+$/.test(jsonDirectory))
@@ -203,15 +200,15 @@ export async function generateArtifacts(
     await writeFile(path.join(prepared, 'schema-values.mjs'), schemaValues);
     await writeFile(path.join(prepared, 'schema-values.d.mts'), declaration.code);
     const paths = { prepared, output, backup };
-    if (temporary === undefined && promote === replaceDirectory) {
+    if (temporary === undefined) {
       await mkdir(path.dirname(output), { recursive: true });
       await assertSafeDirectories(output, work, []);
       await publishFromSystemTemp(paths, replaceDirectory);
     } else {
-      await promote(paths);
+      await replaceDirectory(paths);
     }
   } catch (error) {
-    isPreserveWork = error instanceof DirectoryRecoveryError && (promote !== replaceDirectory || error.backup === backup);
+    isPreserveWork = error instanceof DirectoryRecoveryError && error.backup === backup;
     throw error;
   } finally {
     if (!isPreserveWork) await rm(work, { recursive: true, force: true });

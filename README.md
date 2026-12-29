@@ -81,7 +81,6 @@ export function contactEmail(input: unknown): string | undefined {
 | `fileNames` | Override basenames, for example `{ Configuration: 'config' }`. The exported type remains `Configuration`. |
 | `jsonDirectory` | Defaults to `json-schemas`. Use `'.'` to emit JSON next to the validators. |
 | `validateDefaults` | Set to `true` to check authored defaults on schemas reached through `properties` and `items`. Validation never applies defaults. |
-| `promote` | Override the final directory installation, primarily for tests. |
 
 Use PascalCase schema names and synchronous schemas. Strict keywords, standard
 Ajv formats, boolean schemas, and TypeBox definitions are supported. Generation
@@ -94,8 +93,6 @@ Keep authored files elsewhere. When system temp is on a different filesystem,
 the default installer restages the completed artifacts beside the output. If
 installation fails, it restores the previous output or retains a recovery
 backup if restoration fails.
-The installer is also available as `replaceDirectory({ prepared, output, backup })`
-from `json-schema-aot/replace-directory`.
 
 ## Contributing
 

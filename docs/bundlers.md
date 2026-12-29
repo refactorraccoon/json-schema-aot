@@ -88,8 +88,8 @@ portable schemas alongside the bundle.
 
 ## Plugin options and watch behavior
 
-The plugin accepts the [generator options](../README.md#generator-options)
-except `promote`, plus:
+The plugin accepts the [generator options](../README.md#generator-options) and
+these additional options:
 
 | Option | Usage |
 | --- | --- |

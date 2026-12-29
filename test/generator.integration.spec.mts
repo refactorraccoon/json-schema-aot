@@ -8,7 +8,6 @@ import { describe, expect, it } from 'vitest';
 
 import { generateArtifacts } from '../src/index.mjs';
 import type { GenerateOptions } from '../src/index.mjs';
-import { DirectoryRecoveryError } from '../src/replace-directory.mjs';
 
 const execute = promisify(execFile);
 // TypeScript 7's package exports do not include `bin/tsc`.
@@ -194,26 +193,6 @@ describe('creation default validation', () => {
         await readFile(path.join(options.outputDirectory, 'json-schemas/ExampleSchema.json'), 'utf8'),
       );
       expect(json).toEqual({ $schema: 'https://json-schema.org/draft/2020-12/schema', ...schema });
-    });
-  });
-});
-
-describe('artifact installation recovery', () => {
-  it('keeps the staging directory when rollback fails', async () => {
-    await fixture(async (_root, options) => {
-      await expect(
-        generateArtifacts(
-          { Example: { type: 'string' } },
-          {
-            ...options,
-            promote: async (paths) => {
-              throw new DirectoryRecoveryError(new Error('Install'), new Error('Restore'), paths.backup);
-            },
-          },
-        ),
-      ).rejects.toBeInstanceOf(DirectoryRecoveryError);
-      // Rollback itself is covered by replace-directory.spec.mts; generation must not clean up the backup.
-      expect(await readdir(options.temporaryDirectory)).toHaveLength(1);
     });
   });
 });
