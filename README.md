@@ -50,8 +50,9 @@ else console.log(result.value.email);
 ```
 
 `node check-config.mjs` prints `team@example.com`. Validation returns the original
-value on success and issues with decoded paths on failure, such as `['email']`
-for a missing email. It never coerces types, applies defaults, or strips properties.
+value on success and issues with messages and decoded paths on failure, such as
+`['email']` for a missing email. It never coerces types, applies defaults, or strips
+properties.
 
 In `src/contact-email.mts`, `isValid` narrows `unknown` to the generated type:
 
@@ -67,10 +68,9 @@ export function contactEmail(input: unknown): string | undefined {
 
 | File | What it exports or contains |
 | --- | --- |
-| `Configuration.mjs` | `validator` for Standard Schema, `isValid` for type guards, `validate` for raw Ajv `{ valid, errors }`, and `fields` for declared root properties |
+| `Configuration.mjs` | `validator` for Standard Schema, `isValid` for type guards, and `fields` for declared root properties |
 | `Configuration.d.mts` | The `Configuration` data type and declarations for the runtime exports |
-| `json-schemas/Configuration.json` | Portable Draft 2020-12 schema |
-| `schema-values.mjs` and `.d.mts` | Deeply frozen named schema values and their literal types |
+| `json-schemas/Configuration.json` | Portable Draft 2020-12 schema for discovery and tooling |
 
 ## Generator options
 

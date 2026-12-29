@@ -43,10 +43,11 @@ describe('portable AOT artifacts', () => {
     await fixture(async (_root, options) => {
       const schema = JSON.parse('{"type":"object","properties":{"__proto__":{"type":"string"}}}');
       await generateArtifacts({ OpaqueSchema: schema }, options);
-      const values = await import(pathToFileURL(path.join(options.outputDirectory, 'schema-values.mjs')).href);
-      expect(Object.hasOwn(values.OpaqueSchema.properties, '__proto__')).toBe(true);
-      expect(values.OpaqueSchema).toEqual(schema);
-      expect(Object.isFrozen(values.OpaqueSchema.properties.__proto__)).toBe(true);
+      const json = JSON.parse(
+        await readFile(path.join(options.outputDirectory, 'json-schemas/OpaqueSchema.json'), 'utf8'),
+      );
+      expect(Object.hasOwn(json.properties, '__proto__')).toBe(true);
+      expect(json).toEqual({ $schema: 'https://json-schema.org/draft/2020-12/schema', ...schema });
       expect(Object.isFrozen(schema.properties)).toBe(false);
     });
   });
@@ -88,8 +89,6 @@ describe('portable AOT artifacts', () => {
         path.join(root, 'consumer.mjs'),
         `
         import { validator } from './generated/Configuration.mjs';
-        import { Configuration } from './generated/schema-values.mjs';
-        if (!Object.isFrozen(Configuration.properties)) throw new Error('Schema is mutable');
         if (validator['~standard'].validate({ 'a/b~c': 'ok' }).issues) throw new Error('Validation failed');
       `,
       );

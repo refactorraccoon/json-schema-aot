@@ -2,21 +2,21 @@
  * Render the runtime adapter around AJV's standalone validator.
  * Keep source templates separate from artifact staging and publication.
  */
-export function validatorModuleSource(standalone: string, fields: readonly string[]): string {
-  return `${standalone}
+export function validatorModuleSource(fields: readonly string[]): string {
+  return `import { validateSchema } from './standalone.mjs';
+
 export const fields = ${JSON.stringify(fields)};
-export function validate(value) {
-  const valid = isValid(value);
-  return { valid, errors: valid ? [] : isValid.errors };
+export function isValid(value) {
+  return validateSchema(value);
 }
 export const validator = {
   '~standard': {
     version: 1,
     vendor: 'json-schema-aot',
     validate(value) {
-      if (isValid(value)) return { value };
+      if (validateSchema(value)) return { value };
       return {
-        issues: isValid.errors.map((error) => {
+        issues: validateSchema.errors.map((error) => {
           let pointer = error.instancePath;
           if (error.keyword === 'required')
             pointer += '/' + error.params.missingProperty.replaceAll('~', '~0').replaceAll('/', '~1');
@@ -49,14 +49,5 @@ export declare const validator: {
   };
 };
 export declare function isValid(value: unknown): value is ${name};
-export declare function validate(value: unknown): {
-  valid: boolean;
-  errors: readonly {
-    instancePath: string;
-    message?: string;
-    keyword: string;
-    params: Record<string, unknown>;
-  }[];
-};
 `;
 }

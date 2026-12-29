@@ -59,14 +59,6 @@ describe('artifact naming', () => {
     );
   });
 
-  it('rejects a file name that collides with the shared schema values module', async () => {
-    await expectRejected(
-      { Configuration: { type: 'string' } },
-      { fileNames: { Configuration: 'schema-values' } },
-      'Duplicate artifact file name',
-    );
-  });
-
   it.each(['nested/schemas', '..', ''])('rejects the JSON directory %j', async (jsonDirectory) => {
     await expectRejected({ Configuration: { type: 'string' } }, { jsonDirectory }, 'JSON directory');
   });

@@ -7,7 +7,6 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'rolldown';
-import { isolatedDeclarationSync } from 'rolldown/experimental';
 
 import { assertSafeDirectories } from './directories.mjs';
 import { DirectoryRecoveryError, replaceDirectory } from './replace-directory.mjs';
@@ -121,6 +120,8 @@ export async function generateArtifacts(
   const work = await createWorkDirectory(temporary);
   const prepared = path.join(work, 'prepared');
   const backup = path.join(work, 'previous');
+  const standalone = path.join(work, 'standalone.mjs');
+  const entry = path.join(work, 'validator.mjs');
   let isPreserveWork = false;
   try {
     if (temporary === undefined) await assertSafeDirectories(output, work, []);
@@ -134,14 +135,6 @@ export async function generateArtifacts(
       code: { source: true, esm: true },
     });
     formats.default(ajv);
-    let schemaDeclarations = '';
-    let schemaValues = `function freeze(value) {
-      if (value !== null && typeof value === 'object') {
-        for (const child of Object.values(value)) freeze(child);
-        Object.freeze(value);
-      }
-      return value;
-    }\n`;
     const entries = Object.entries(contracts).map(([name, authored]) => {
       const schema = portable(authored);
       if (typeof schema !== 'boolean' && !isObject(schema)) throw new Error(`Expected a JSON Schema: ${name}`);
@@ -151,18 +144,16 @@ export async function generateArtifacts(
     });
     const usedFiles = new Set();
     for (const [name, schema] of entries) {
-      // Strip TypeBox's symbol metadata and emit only portable JSON literals.
       const fileName = fileNames[name] ?? name;
       if (!/^[A-Z][A-Za-z0-9]*$/.test(name) || /\d[a-z]/.test(name))
         throw new Error(`Schema export names must be PascalCase type names: ${name}`);
       if (!/^[\w-]+$/.test(fileName)) throw new Error(`Invalid artifact file name: ${fileName}`);
-      if (fileName === 'schema-values' || usedFiles.has(fileName))
-        throw new Error(`Duplicate artifact file name: ${fileName}`);
+      if (usedFiles.has(fileName)) throw new Error(`Duplicate artifact file name: ${fileName}`);
       usedFiles.add(fileName);
       if (validateDefaults) validateCreationDefaults(schema, name, ajv);
-      const entry = path.join(work, `${fileName}.mjs`);
       const fields = Object.keys(typeof schema !== 'boolean' && isObject(schema.properties) ? schema.properties : {});
-      await writeFile(entry, validatorModuleSource(standaloneCode.default(ajv, { isValid: name }), fields));
+      await writeFile(standalone, standaloneCode.default(ajv, { validateSchema: name }));
+      await writeFile(entry, validatorModuleSource(fields));
       await build({
         input: entry,
         plugins: [
@@ -188,17 +179,11 @@ export async function generateArtifacts(
         enableConstEnums: false,
       });
       await writeFile(path.join(prepared, `${fileName}.d.mts`), validatorDeclarationSource(declarations, name));
-      schemaValues += `export const ${name} = freeze(JSON.parse(${JSON.stringify(JSON.stringify(schema))}));\n`;
-      schemaDeclarations += `export const ${name} = ${JSON.stringify(schema)} as const;\n`;
       await writeFile(
         path.join(prepared, jsonDirectory, `${fileName}.json`),
         `${JSON.stringify(typeof schema === 'boolean' ? schema : { $schema: 'https://json-schema.org/draft/2020-12/schema', ...schema }, undefined, 2)}\n`,
       );
     }
-    const declaration = isolatedDeclarationSync('schema-values.mts', schemaDeclarations, {});
-    if (declaration.errors.length > 0) throw new Error('Failed to generate schema literal declarations');
-    await writeFile(path.join(prepared, 'schema-values.mjs'), schemaValues);
-    await writeFile(path.join(prepared, 'schema-values.d.mts'), declaration.code);
     const paths = { prepared, output, backup };
     if (temporary === undefined) {
       await mkdir(path.dirname(output), { recursive: true });
