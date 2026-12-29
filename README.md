@@ -5,6 +5,10 @@ TypeScript declarations, and portable JSON files at build time. The generated
 validators implement [Standard Schema v1](https://standardschema.dev/) and run
 without runtime package dependencies.
 
+**Rolldown and tsdown:** The [`json-schema-aot/rolldown` plugin](docs/bundlers.md)
+generates artifacts before bundling and regenerates them when schema inputs
+change in watch mode.
+
 ## Quick start
 
 Generation requires Node.js 24 or later. Install the library as a development
@@ -92,12 +96,6 @@ installation fails, it restores the previous output or retains a recovery
 backup if restoration fails.
 The installer is also available as `replaceDirectory({ prepared, output, backup })`
 from `json-schema-aot/replace-directory`.
-
-## Build-tool integration
-
-Use [`json-schema-aot/rolldown`](docs/bundlers.md) to generate artifacts before
-bundling and regenerate when schema inputs change in watch mode. The guide has
-runnable examples for both Rolldown and tsdown.
 
 ## Contributing
 
