@@ -7,7 +7,8 @@ without runtime package dependencies.
 
 **Rolldown and tsdown:** The [`json-schema-aot/rolldown` plugin](docs/bundlers.md)
 generates artifacts before bundling and regenerates them when schema inputs
-change in watch mode.
+change in watch mode. Use [named entries](docs/bundlers.md#choose-artifact-basenames-with-a-named-entry-map)
+to choose artifact basenames in the plugin.
 
 ## Quick start
 
@@ -79,6 +80,20 @@ export function contactEmail(input: unknown): string | undefined {
 | `outputDirectory` | Required path or file URL for a dedicated output directory. Use one writer per output. |
 | `fileNames` | Override the shared basename of the three files, for example `{ Configuration: 'config' }`. The exported type remains `Configuration`. |
 | `validateDefaults` | Set to `true` to check authored defaults at build time. |
+
+For example, this direct call checks the authored default and generates
+`retry-count.mjs`, `retry-count.d.mts`, and `retry-count.json`:
+
+```js
+await generateArtifacts(
+  { RetryCount: { type: 'integer', minimum: 0, default: 3 } },
+  {
+    outputDirectory: './generated',
+    fileNames: { RetryCount: 'retry-count' },
+    validateDefaults: true,
+  },
+);
+```
 
 Use PascalCase schema names and synchronous schemas. Strict keywords, standard
 Ajv formats, boolean schemas, and TypeBox definitions are supported. Generation

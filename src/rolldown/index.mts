@@ -15,12 +15,20 @@ import { artifactManifest, areArtifactsCurrent, digest } from './inputs.mjs';
 import { authoringNodeOptions } from './node-options.mjs';
 import { publishArtifacts } from './publish.mjs';
 import { resolutionInputs } from './resolution.mjs';
+import type { SchemaEntry } from './worker-protocol.mjs';
+
+type ModulePath = string | URL;
+type NamedEntry = ModulePath | { input: ModulePath; exportName: string };
+type EntryMap = Readonly<Record<string, NamedEntry>>;
 
 /**
  * Schema authoring inputs and generation policies for the Rolldown adapter.
  */
-export interface JsonSchemaAotOptions extends GenerateOptions {
-  entry: string | URL;
+export interface JsonSchemaAotOptions extends Pick<GenerateOptions, 'outputDirectory' | 'validateDefaults'> {
+  entry: ModulePath | readonly ModulePath[] | EntryMap;
+  /**
+   * Select a schema record from each module in a single path or array of paths.
+   */
   exportName?: string;
   tsconfig?: string;
   watchFiles?: (string | URL)[];
@@ -31,21 +39,52 @@ function filename(value: string | URL): string {
   return path.resolve(value instanceof URL ? fileURLToPath(value) : value);
 }
 
+function isModulePath(entry: unknown): entry is ModulePath {
+  return typeof entry === 'string' || entry instanceof URL;
+}
+
+function isEntryMap(entry: JsonSchemaAotOptions['entry']): entry is EntryMap {
+  return !isModulePath(entry) && !Array.isArray(entry);
+}
+
+function schemaEntries(entry: JsonSchemaAotOptions['entry'], exportName?: string): SchemaEntry[] {
+  if (!isEntryMap(entry)) {
+    const files = isModulePath(entry) ? [entry] : entry;
+    return Array.from(files, (file) => ({ input: filename(file), exportName }));
+  }
+
+  if (exportName !== undefined)
+    throw new Error('Top-level exportName applies to a path or array. Use exportName inside a named entry descriptor.');
+  return Object.entries(entry).map(([fileName, source]) => {
+    if (isModulePath(source)) return { input: filename(source), fileName };
+    if (typeof source?.exportName !== 'string' || source.exportName === '')
+      throw new Error(`Named entry ${JSON.stringify(fileName)} needs an exportName when specified as a descriptor.`);
+    return { input: filename(source.input), exportName: source.exportName, fileName };
+  });
+}
+
 /**
  * Generate schema artifacts before other build-start hooks and module loading.
  * Use one plugin instance per output directory; do not run independent writers.
  */
-export function jsonSchemaAot({
-  entry,
-  outputDirectory: output,
-  exportName,
-  tsconfig,
-  watchFiles = [],
-  signal: externalSignal,
-  fileNames,
-  validateDefaults,
-}: JsonSchemaAotOptions): Plugin {
-  const input = filename(entry);
+export function jsonSchemaAot(options: JsonSchemaAotOptions): Plugin {
+  if ('fileNames' in options) throw new Error('Use a named entry map instead of fileNames in jsonSchemaAot().');
+  const {
+    entry,
+    outputDirectory: output,
+    exportName,
+    tsconfig,
+    watchFiles = [],
+    signal: externalSignal,
+    validateDefaults,
+  } = options;
+  const entries = schemaEntries(entry, exportName).map((source, index) => ({
+    ...source,
+    bundleName: `schema-${index}`,
+  }));
+  if (entries.length === 0) throw new Error('At least one schema entry is required.');
+  const bundleInputs = Object.fromEntries(entries.map(({ input, bundleName }) => [bundleName, input]));
+  const schemaInputs = Object.values(bundleInputs);
   const outputDirectory = filename(output);
   const extraInputs = [...watchFiles.map((file) => filename(file)), ...(tsconfig ? [filename(tsconfig)] : [])];
   let fingerprint: string | undefined;
@@ -63,11 +102,11 @@ export function jsonSchemaAot({
         const hostEntries = Object.values(buildOptions.input)
           .filter((file) => !file.includes('\0'))
           .map((file) => path.resolve(buildOptions.cwd, file));
-        const knownInputs = [input, ...hostEntries, ...extraInputs];
+        const knownInputs = [...schemaInputs, ...hostEntries, ...extraInputs];
         const attempt = async (): Promise<{ inputs: ReturnType<typeof authoringInputs>; retry: boolean }> => {
           signal.throwIfAborted();
           const nodeOptions = authoringNodeOptions(process.execArgv, process.env.NODE_OPTIONS);
-          this.addWatchFile(input);
+          for (const file of schemaInputs) this.addWatchFile(file);
           for (const file of extraInputs) this.addWatchFile(file);
           const watchInput = (id: string) => this.addWatchFile(id);
           const inputs = authoringInputs(watchInput);
@@ -79,8 +118,9 @@ export function jsonSchemaAot({
             await assertSafeDirectories(outputDirectory, work, knownInputs);
             const metadata = resolutionInputs(inputs.snapshot, watchInput);
             bundle = await rolldown({
-              input,
+              input: bundleInputs,
               platform: 'node',
+              preserveEntrySignatures: 'strict',
               // Expose aliases for ownership/watch checks, then canonicalize below
               // to retain normal module identity and relative-import semantics.
               resolve: { symlinks: false, conditionNames: nodeOptions.conditions },
@@ -118,15 +158,17 @@ export function jsonSchemaAot({
                 },
               ],
             });
-            const schemaBundle = path.join(work, 'schemas.mjs');
             const result = await bundle.write({
-              file: schemaBundle,
+              dir: work,
               format: 'esm',
-              codeSplitting: false,
+              entryFileNames: '[name].mjs',
+              chunkFileNames: 'chunk-[name]-[hash].mjs',
+              codeSplitting: entries.length > 1,
             });
             const hash = createHash('sha256');
             hash.update(JSON.stringify(nodeOptions.conditions));
-            for (const item of result.output)
+            const bundledFiles = [...result.output].sort((left, right) => left.fileName.localeCompare(right.fileName));
+            for (const item of bundledFiles)
               hash.update(JSON.stringify([item.fileName, digest(item.type === 'chunk' ? item.code : item.source)]));
             for (const file of extraInputs) hash.update(JSON.stringify([file, inputs.contents.get(file)]));
             const metadataFiles = [...metadata.files].sort((left, right) => left.localeCompare(right));
@@ -138,7 +180,14 @@ export function jsonSchemaAot({
             if (next !== fingerprint || !(await areArtifactsCurrent(outputDirectory, manifest))) {
               const prepared = path.join(work, 'prepared');
               await generateInWorker(
-                { entry: schemaBundle, exportName, prepared, fileNames, validateDefaults },
+                {
+                  entries: entries.map(({ bundleName, ...entry }) => ({
+                    ...entry,
+                    bundle: path.join(work, `${bundleName}.mjs`),
+                  })),
+                  prepared,
+                  validateDefaults,
+                },
                 signal,
                 nodeOptions.execArgv,
               );

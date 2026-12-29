@@ -1,4 +1,4 @@
-import { readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { rolldown } from 'rolldown';
@@ -35,9 +35,18 @@ describe('Rolldown schema generation', () => {
 
   it('reloads transitive inputs and recovers after failure', async () => {
     await fixture(async (root) => {
-      const { watcher, next } = startWatch(root);
+      const entry = path.join(root, 'authoring/index.ts');
+      const retries = path.join(root, 'authoring/retries.ts');
+      await writeFile(retries, 'export const RetryCount = { type: "integer", const: 3 };');
+      const { watcher, next } = startWatch(root, plugin(root, { entry: [pathToFileURL(entry), retries] }));
       try {
         await expect(next()).resolves.toHaveProperty('code', 'BUNDLE_END');
+        const retryJson = path.join(root, 'generated/RetryCount.json');
+        expect(JSON.parse(await readFile(retryJson, 'utf8')).const).toBe(3);
+        await writeFile(retries, 'export const RetryCount = { type: "integer", const: 4 };');
+        await expect(next()).resolves.toHaveProperty('code', 'BUNDLE_END');
+        expect(JSON.parse(await readFile(retryJson, 'utf8')).const).toBe(4);
+
         const helper = path.join(root, 'helper.ts');
         await writeFile(`${helper}.tmp`, 'export const values = ["second"];\n');
         await rename(`${helper}.tmp`, helper);
@@ -56,7 +65,7 @@ describe('Rolldown schema generation', () => {
         expect(await readFile(path.join(root, 'dist/index.mjs'), 'utf8')).toContain('recovered');
 
         await writeFile(
-          path.join(root, 'authoring/index.ts'),
+          entry,
           `
           import { values } from '../missing.ts';
           export const Configuration = { type: 'string', enum: values };
@@ -64,7 +73,6 @@ describe('Rolldown schema generation', () => {
         );
         await expect(next()).resolves.toHaveProperty('code', 'ERROR');
         await writeFile(path.join(root, 'missing.ts'), 'export const values = ["created"];');
-        const entry = path.join(root, 'authoring/index.ts');
         await writeFile(entry, `${await readFile(entry, 'utf8')}\n`);
         await expect(next()).resolves.toHaveProperty('code', 'BUNDLE_END');
         expect(await schema(root)).toContain('created');
@@ -80,6 +88,80 @@ describe('Rolldown schema generation', () => {
       await writeFile(entry, 'export default { Configuration: { type: "boolean" } };');
       await build(root, plugin(root, { entry: pathToFileURL(entry), exportName: 'default' }));
       expect(await schema(root)).toContain('boolean');
+    });
+  });
+
+  it('collects the selected schema record from each entry module', async () => {
+    await fixture(async (root) => {
+      const entry = path.join(root, 'authoring/index.ts');
+      const retries = path.join(root, 'authoring/retries.ts');
+      await writeFile(entry, 'export const schemas = { Configuration: { type: "boolean" } };');
+      await writeFile(retries, 'export const schemas = { RetryCount: { type: "integer" } };');
+      await build(root, plugin(root, { entry: [entry, retries], exportName: 'schemas' }));
+      expect(JSON.parse(await schema(root)).type).toBe('boolean');
+      expect(JSON.parse(await readFile(path.join(root, 'generated/RetryCount.json'), 'utf8')).type).toBe('integer');
+    });
+  });
+
+  it('uses named entry basenames and keeps the selected export names in declarations', async () => {
+    await fixture(async (root) => {
+      const input = path.join(root, 'authoring/index.ts');
+      const retry = path.join(root, 'authoring/retry.ts');
+      await writeFile(
+        input,
+        `
+        export const Configuration = { type: 'integer' };
+        export const Result = { type: 'boolean' };
+        export const helper = 'not a schema';
+        `,
+      );
+      await writeFile(retry, 'export const RetryPolicy = { type: "number" };');
+      await writeFile(path.join(root, 'index.ts'), 'export { validator } from "./generated/data-in.mjs";');
+      await build(
+        root,
+        plugin(root, {
+          entry: {
+            'data-in': { input, exportName: 'Configuration' },
+            'data-out': { input, exportName: 'Result' },
+            'retry-policy': pathToFileURL(retry),
+          },
+        }),
+      );
+
+      const generated = path.join(root, 'generated');
+      expect((await readdir(generated)).sort()).toEqual(
+        ['data-in', 'data-out', 'retry-policy'].flatMap((name) => [`${name}.d.mts`, `${name}.json`, `${name}.mjs`]),
+      );
+      expect(await readFile(path.join(generated, 'data-in.d.mts'), 'utf8')).toContain('export type Configuration');
+      expect(await readFile(path.join(generated, 'data-out.d.mts'), 'utf8')).toContain('export type Result');
+      expect(await readFile(path.join(generated, 'retry-policy.d.mts'), 'utf8')).toContain('export type RetryPolicy');
+    });
+  });
+
+  it('rejects duplicate collected names without replacing existing artifacts', async () => {
+    await fixture(async (root) => {
+      await build(root);
+      const before = await schema(root);
+      const entry = path.join(root, 'authoring/index.ts');
+      const duplicate = path.join(root, 'authoring/duplicate.ts');
+      await writeFile(duplicate, 'export const Configuration = { type: "boolean" };');
+      await expect(build(root, plugin(root, { entry: [entry, duplicate] }))).rejects.toThrow(
+        'Duplicate artifact file name: Configuration',
+      );
+      expect(await schema(root)).toBe(before);
+    });
+  });
+
+  it('requires an explicit selection for named entries with multiple exports', async () => {
+    await fixture(async (root) => {
+      const input = path.join(root, 'authoring/index.ts');
+      await writeFile(input, 'export const First = true; export const Second = false;');
+      await expect(build(root, plugin(root, { entry: { config: input } }))).rejects.toThrow(
+        'needs exactly one named export',
+      );
+      await expect(
+        build(root, plugin(root, { entry: { config: { input, exportName: 'Missing' } } })),
+      ).rejects.toThrow('Schema export "Missing" was not found');
     });
   });
 

@@ -1,8 +1,17 @@
 import type { GenerateOptions } from '../index.mjs';
 
-export interface GenerationJob extends Pick<GenerateOptions, 'fileNames' | 'validateDefaults'> {
-  entry: string;
+export interface SchemaEntry {
+  input: string;
   exportName?: string;
+  fileName?: string;
+}
+
+export interface BundledSchemaEntry extends SchemaEntry {
+  bundle: string;
+}
+
+export interface GenerationJob extends Pick<GenerateOptions, 'validateDefaults'> {
+  entries: readonly BundledSchemaEntry[];
   prepared: string;
 }
 

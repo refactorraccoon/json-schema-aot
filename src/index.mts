@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { planArtifacts, writeArtifacts } from './artifacts.mjs';
+import { assertArtifactNames, writeArtifacts } from './artifacts.mjs';
 import { assertSafeDirectories, createStagingDirectory } from './directories.mjs';
 import { DirectoryRecoveryError, replaceDirectory } from './replace-directory.mjs';
 
@@ -23,7 +23,12 @@ export async function generateArtifacts(
   { outputDirectory, fileNames, validateDefaults }: GenerateOptions,
 ): Promise<void> {
   const output = path.resolve(outputDirectory instanceof URL ? fileURLToPath(outputDirectory) : outputDirectory);
-  const inputs = planArtifacts(contracts, fileNames);
+  const inputs = Object.entries(contracts).map(([name, authored]) => ({
+    name,
+    fileName: fileNames?.[name] ?? name,
+    authored,
+  }));
+  assertArtifactNames(inputs);
   const work = await createStagingDirectory(output);
   const prepared = path.join(work, 'prepared');
   const backup = path.join(work, 'previous');

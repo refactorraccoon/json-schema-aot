@@ -17,7 +17,7 @@ interface JsonObject {
   [key: string]: JsonValue;
 }
 
-interface ArtifactInput {
+export interface ArtifactInput {
   name: string;
   fileName: string;
   authored: unknown;
@@ -133,20 +133,15 @@ function portable(value: unknown, ancestors = new Set<object>()): JsonValue {
   }
 }
 
-export function planArtifacts(
-  contracts: Record<string, unknown>,
-  fileNames: Record<string, string> = {},
-): ArtifactInput[] {
+export function assertArtifactNames(inputs: readonly ArtifactInput[]): void {
   const usedFileNames = new Set<string>();
-  return Object.entries(contracts).map(([name, authored]) => {
+  for (const { name, fileName } of inputs) {
     if (!/^[A-Z][A-Za-z0-9]*$/.test(name) || /\d[a-z]/.test(name))
       throw new Error(`Schema export names must be PascalCase type names: ${name}`);
-    const fileName = fileNames[name] ?? name;
     if (!/^[\w-]+$/.test(fileName)) throw new Error(`Invalid artifact file name: ${fileName}`);
     if (usedFileNames.has(fileName)) throw new Error(`Duplicate artifact file name: ${fileName}`);
     usedFileNames.add(fileName);
-    return { name, fileName, authored };
-  });
+  }
 }
 
 /**
